@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import {readFile} from "node:fs/promises";
 import test from "node:test";
 import vm from "node:vm";
-import {SvgAudio} from "../../../web/js/audio/audio.js";
-import {SvgWebSocket} from "../../../web/js/websocket.js";
+import {SvgAudio} from "../../../../web/lib/js/audio/audio.js";
+import {SvgWebSocket} from "../../../../web/lib/js/websocket.js";
 import {
     isBackendTransferStatus,
     isMicFrameFresh,
@@ -11,7 +11,7 @@ import {
     micFormatFromAck,
     micFormatsForEncoder,
     MIC_OPUS_ENCODER_CONFIG
-} from "../../../web/js/audio/mic-format.mjs";
+} from "../../../../web/lib/js/audio/mic-format.mjs";
 
 function deferred() {
     let resolve, reject;
@@ -471,7 +471,7 @@ test("worklet emits only exact 960-sample 20 ms frames", async () => {
             this.port = {postMessage: (message) => posted.push(message)};
         }
     }
-    const source = await readFile(new URL("../../../web/js/audio/microphone.js", import.meta.url), "utf8");
+    const source = await readFile(new URL("../../../../web/lib/js/audio/microphone.js", import.meta.url), "utf8");
     let currentFrame = 0;
     const processorContext = vm.createContext({
         AudioWorkletProcessor,
@@ -536,7 +536,7 @@ test("SvgAudio forwards the worklet capture timestamp to its mic callback", asyn
     });
     globalThis.AudioWorkletNode = FakeAudioWorkletNode;
     try {
-        const {SvgAudio} = await import("../../../web/js/audio/audio.js");
+        const {SvgAudio} = await import("../../../../web/lib/js/audio/audio.js");
         const audio = new SvgAudio();
         audio.audioRuntime.canCaptureMic = true;
         audio.audioContext = {
@@ -606,7 +606,7 @@ test("mic TX waits for ack, treats old ack as PCM, and renegotiates when Opus ca
     delete globalThis.AudioData;
 
     try {
-        const {SvgWebSocket} = await import("../../../web/js/websocket.js");
+        const {SvgWebSocket} = await import("../../../../web/lib/js/websocket.js");
         const controller = {
             setMicTransmissionEnabled: (enabled) => { txEnabled = enabled; },
             getAudioRuntime: () => ({sampleRate: 48000, workletSupported: true}),
