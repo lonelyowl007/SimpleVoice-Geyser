@@ -57,20 +57,26 @@ export class SvgAudio {
     }
 
     /**
-     * Worklets stay unbundled beside {@code svg.js} at {@code /audio/*.js}.
-     * {@code import.meta.url} is wrong inside the IIFE bundle.
+     * Worklets stay unbundled beside {@code svg.js} under {@code audio/*.js}.
+     * Resolve relative to the page URL so {@code server.context-path} / reverse-proxy
+     * prefixes (e.g. {@code /svg/}) work. {@code import.meta.url} is wrong inside the IIFE.
      *
      * @param {string} moduleName e.g. {@code microphone.js}
      * @returns {string}
      */
     resolveAudioModuleUrl(moduleName) {
-        const base = (typeof globalThis !== "undefined" && globalThis.SVG_AUDIO_BASE)
-            || "/audio/";
-        const root = base.endsWith("/") ? base : `${base}/`;
-        if (typeof window !== "undefined" && window.location?.origin) {
-            return new URL(moduleName, new URL(root, window.location.origin)).href;
+        const override = typeof globalThis !== "undefined" ? globalThis.SVG_AUDIO_BASE : null;
+        if (override) {
+            const root = String(override).endsWith("/") ? String(override) : `${override}/`;
+            if (typeof window !== "undefined" && window.location?.href) {
+                return new URL(moduleName, new URL(root, window.location.href)).href;
+            }
+            return `${root}${moduleName}`;
         }
-        return `${root}${moduleName}`;
+        if (typeof window !== "undefined" && window.location?.href) {
+            return new URL(`audio/${moduleName}`, window.location.href).href;
+        }
+        return `audio/${moduleName}`;
     }
 
     async initAudio() {

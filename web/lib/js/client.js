@@ -21,7 +21,7 @@ const PUBLIC_EVENT_NAMES = new Set([
 
 /**
  * UI-independent SVG protocol client (audio + websocket).
- * Default UI loads {@code /svg.js} and uses only this public surface.
+ * Default UI loads {@code svg.js} (relative) and uses only this public surface.
  *
  * @example
  * const client = new SvgClient();

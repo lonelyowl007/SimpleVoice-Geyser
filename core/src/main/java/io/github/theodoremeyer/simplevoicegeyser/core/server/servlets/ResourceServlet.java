@@ -37,10 +37,8 @@ public final class ResourceServlet extends HttpServlet {
 
         String path = req.getPathInfo();
 
-        // Root / legacy /def → flattened default UI at web/index.html
-        if (path == null || path.equals("/") || path.equals("/index.html")
-                || path.equals("/def") || path.equals("/def/")
-                || path.equals("/def/index.html")) {
+        // Root → flattened default UI at web/index.html
+        if (path == null || path.equals("/") || path.equals("/index.html")) {
             path = "/index.html";
         }
 

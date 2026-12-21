@@ -22,9 +22,7 @@ public final class ResourceServlet extends HttpServlet {
     @Override
     protected void doGet(HttpServletRequest req, HttpServletResponse resp) throws IOException {
         String path = req.getPathInfo();
-        if (path == null || path.equals("/") || path.equals("/index.html")
-                || path.equals("/def") || path.equals("/def/")
-                || path.equals("/def/index.html")) {
+        if (path == null || path.equals("/") || path.equals("/index.html")) {
             path = "/index.html";
         }
         if (path.contains("..") || path.contains("\\")) {

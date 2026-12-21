@@ -1,5 +1,5 @@
 /**
- * Bridge to the bundled library global ({@code /svg.js}).
+ * Bridge to the bundled library global ({@code svg.js}).
  * Default UI modules must import from here — never from {@code web/lib/**}.
  */
 
