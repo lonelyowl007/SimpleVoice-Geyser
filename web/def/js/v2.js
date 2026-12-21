@@ -1,10 +1,8 @@
 import {hidePlayerIdentity, initPlayerIdentity} from "./player-identity.js";
 import {
-    CallableEvent,
     DisconnectPolicy,
     Event,
-    savedLogin,
-    setFloodgateUsernamePrefix
+    savedLogin
 } from "./svg-api.js";
 import {initTheme} from "./theme.js";
 import {SvgBuilder} from "./utils/builder.js";
@@ -22,10 +20,12 @@ try {
     // ignore
 }
 
-await SvgLang.loadWebConfig();
-setFloodgateUsernamePrefix(SvgLang.webBranding.floodgateUsernamePrefix);
-if (SvgLang.webBranding.authType !== "password") {
-    const tokenOnly = SvgLang.webBranding.authType === "token";
+const client = SvgBuilder.fromDocument().build();
+await client.load();
+SvgLang.applyFromConfig(client.config);
+
+if (client.config.authType !== "password") {
+    const tokenOnly = client.config.authType === "token";
     const secretLabel = document.querySelector('label[for="password"]');
     const secretInput = document.getElementById("password");
     const usernameField = document.getElementById("username");
@@ -46,9 +46,6 @@ SvgLang.detectLanguage();
 SvgLang.applyBranding();
 initTheme(SvgLang.webBranding);
 initPlayerIdentity();
-
-const client = SvgBuilder.fromDocument().build();
-client.setAuthType(SvgLang.webBranding.authType);
 
 const ALERT_AUTO_DISMISS_MS = 60_000;
 const alertOverlay = document.getElementById("alertOverlay");
@@ -119,17 +116,33 @@ document.getElementById("chatInput").addEventListener("keydown", (event) => {
     }
 });
 
+// Countdown: listen for library connect lifecycle (not UI-emitted events).
+client.registerEvent(Event.CLIENT_CONNECTING, (status) => {
+    startPendingJoinCountdown(status?.joinTimeoutSeconds);
+}, true);
+
+client.registerEvent(Event.CLIENT_CONNECTED, () => {
+    stopPendingJoinCountdown();
+}, true);
+
+client.registerEvent(Event.CLIENT_DISCONNECTED, () => {
+    stopPendingJoinCountdown();
+}, true);
+
+client.registerEvent(Event.CLIENT_DISCONNECT, () => {
+    stopPendingJoinCountdown();
+    document.body.classList.remove("connected");
+    hidePlayerIdentity();
+}, true);
+
 // Detect connection state to show appropriate section.
 client.registerEvent(Event.STATUS_CHANGE, (status) => {
     if (status.waitingForMinecraft) {
-        startPendingJoinCountdown(status.joinTimeoutSeconds);
         return;
     }
 
     if (status.connected) {
-        stopPendingJoinCountdown();
         document.body.classList.add("connected");
-        client.callEvent(CallableEvent.ON_JOIN, status);
         // Disable join credentials so browsers stop treating chat as a password/username field.
         const username = document.getElementById("username");
         const password = document.getElementById("password");
@@ -150,7 +163,6 @@ client.registerEvent(Event.STATUS_CHANGE, (status) => {
 
     document.body.classList.remove("connected");
     hidePlayerIdentity();
-    stopPendingJoinCountdown();
     const username = document.getElementById("username");
     const password = document.getElementById("password");
     if (username) {
@@ -193,6 +205,13 @@ client.registerEvent(Event.MESSAGE, (data) => {
         const prefix = data.packetType || "Info";
         const detail = data.msg || SvgLang.string("alertUnparseable");
         showAlertOverlay(`${prefix}: ${detail}`);
+    }
+}, true);
+
+client.registerEvent(Event.LOG, (entry) => {
+    const message = entry?.message || String(entry || "");
+    if (message) {
+        console.info(message);
     }
 }, true);
 

@@ -153,7 +153,6 @@ export class SvgBuilder {
             new ChatLogger(chat, client).init();
             client.ui = new SvgUI({
                 client,
-                audioRuntime: client.audioRuntime,
                 ...ui
             });
             await client.ui.init();

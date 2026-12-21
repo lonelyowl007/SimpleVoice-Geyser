@@ -1,23 +1,21 @@
 import {SvgWebSocket} from "./websocket.js";
 import {SvgAudio} from "./audio/audio.js";
 import {Logger} from "./utils/logger.js";
-import {CallableEvent, Event} from "./events.js";
+import {Event} from "./events.js";
 import {onSpeakingChange, onVolumesChange} from "./audio/receive-volumes.js";
-import * as ReceiveVolumes from "./audio/receive-volumes.js";
 import * as SkinUrl from "./skin-url.js";
 import * as Gamepad from "./gamepad.js";
 import * as SessionHandoff from "./session-handoff.js";
+import {fetchWebConfig, defaultWebConfig} from "./config.js";
+import {VoiceController} from "./voice.js";
 
 /**
- * @import {SvgClientOptions, AudioRuntime} from "./utils/types.js"
+ * @import {SvgClientOptions} from "./utils/types.js"
  */
 
-export {Event, CallableEvent};
+export {Event};
 
-const PUBLIC_EVENT_NAMES = new Set([
-    ...Object.values(Event),
-    ...Object.values(CallableEvent)
-]);
+const PUBLIC_EVENT_NAMES = new Set(Object.values(Event));
 
 /**
  * UI-independent SVG protocol client (audio + websocket).
@@ -25,9 +23,10 @@ const PUBLIC_EVENT_NAMES = new Set([
  *
  * @example
  * const client = new SvgClient();
- * client.registerEvent(SvgClient.Event.LEAVE_VC, () => { ... });
+ * client.registerEvent(client.Event.LEAVE_VC, () => { ... });
+ * await client.load();
  * await client.start();
- * client.connect(username, password, onStatus);
+ * await client.connect({ username, password }, location);
  */
 export class SvgClient {
 
@@ -37,7 +36,7 @@ export class SvgClient {
     constructor(options = {}) {
         /** @private */
         this.audioController = null;
-        /** @type {AudioRuntime|null} */
+        /** @private */
         this.audioRuntime = null;
         this.options = options;
         /** @private */
@@ -47,17 +46,59 @@ export class SvgClient {
         /** @type {Map<string, Set<Function>>} */
         this.#hostListeners = new Map();
         this.#wired = false;
+        this.#loaded = false;
+        this.#connectStatusHandler = null;
+
+        /** Listen-only event name map (instance — not a static class). */
+        this.Event = Event;
+        /** Disconnect close-code policy used by the default UI. */
+        this.DisconnectPolicy = SvgWebSocket.DisconnectPolicy;
+        this.DEFAULT_VAD_START = SvgAudio.DEFAULT_VAD_START;
+        this.DEFAULT_VAD_STOP = SvgAudio.DEFAULT_VAD_STOP;
+        this.SKIN_FALLBACK = SkinUrl.SKIN_FALLBACK;
+
+        /** @type {import("./config.js").SvgWebConfig} */
+        this.config = defaultWebConfig();
+
+        /** @type {VoiceController} */
+        this.voice = new VoiceController({
+            getAudio: () => this.audioController,
+            emit: (name, payload) => this.#emitHost(name, payload),
+            vadEnergyEvent: Event.On_VAD_ENERGY_CHANGE
+        });
     }
 
     #hostListeners;
     #wired;
+    #loaded;
+    #connectStatusHandler;
 
     /**
-     * Initializes audio + websocket only. Mount UI afterwards.
+     * Load web config + voice prefs from localStorage.
+     * Applies floodgate prefix and auth type from config.
+     *
+     * @param {string|URL|Location} [pageLocation]
+     * @returns {Promise<import("./config.js").SvgWebConfig>}
+     */
+    async load(pageLocation) {
+        this.config = await fetchWebConfig(pageLocation);
+        this.setAuthType(this.config.authType);
+        SkinUrl.setFloodgateUsernamePrefix(this.config.floodgateUsernamePrefix);
+        this.voice.loadFromStorage();
+        this.#loaded = true;
+        return this.config;
+    }
+
+    /**
+     * Initializes audio + websocket. Calls {@link load} once if not yet loaded.
      *
      * @returns {Promise<void>}
      */
     async start() {
+        if (!this.#loaded) {
+            await this.load();
+        }
+
         this.audioController = new SvgAudio();
         this.webSocketController = new SvgWebSocket(this.audioController);
         this.webSocketController.setAuthType(this.authType);
@@ -69,15 +110,35 @@ export class SvgClient {
                 "Audio initialization failed, running in degraded mode.",
                 error
             );
+            this.#emitHost(Event.LOG, {
+                level: "error",
+                message: "Audio initialization failed, running in degraded mode.",
+                error
+            });
+        }
+
+        if (this.audioRuntime?.degradedReason) {
+            this.#emitHost(Event.LOG, {
+                level: "warn",
+                message: `[Audio] ${this.audioRuntime.degradedReason}`
+            });
         }
 
         this.webSocketController.initWebSocket();
+        this.voice.attachAudio();
         this.#wireBuiltinEvents();
     }
 
     /**
-     * Server auth mode from /web/config ({@code password}|{@code token}|{@code both}).
-     * Call before {@link connect} so /auth request body matches the server.
+     * Floodgate username prefix from web config (empty string allowed).
+     * @returns {string}
+     */
+    getFloodgatePrefix() {
+        return SkinUrl.getFloodgateUsernamePrefix();
+    }
+
+    /**
+     * Server auth mode from web config ({@code password}|{@code token}|{@code both}).
      *
      * @param {"password"|"token"|"both"|string} authType
      */
@@ -87,9 +148,9 @@ export class SvgClient {
     }
 
     /**
-     * Subscribe to a public client/protocol event (descriptor only).
+     * Subscribe to a public library event (listen only).
      *
-     * @param {string} eventName {@link Event} / {@link CallableEvent} value
+     * @param {string} eventName {@link Event} value
      * @param {Function} handler
      * @param {boolean} [persistsAfterConnection=true]
      */
@@ -105,9 +166,6 @@ export class SvgClient {
             this.#hostListeners.set(eventName, new Set());
         }
         this.#hostListeners.get(eventName).add(handler);
-
-        // Public Event.* values are bridged via #emitHost after start();
-        // host listeners always persist across connect().
         void persistsAfterConnection;
     }
 
@@ -124,58 +182,69 @@ export class SvgClient {
     }
 
     /**
-     * Emit a callable host event (and notify registerEvent listeners).
+     * Connect using form data and optional page location (for relative /auth + handoff).
+     * Owns ticket handoff from the URL hash when present.
      *
-     * @param {string} eventName {@link CallableEvent} value
-     * @param {*} [payload]
+     * @param {{username?: string, password?: string, secret?: string}} [data]
+     * @param {string|URL|Location} [location]
+     * @returns {Promise<void>}
      */
-    callEvent(eventName, payload) {
-        if (!PUBLIC_EVENT_NAMES.has(eventName)) {
-            console.warn(`SvgClient.callEvent: unknown public event "${eventName}"`);
+    async connect(data = {}, location) {
+        if (!this.webSocketController) {
+            console.warn("SvgClient.connect: call start() first");
             return;
         }
-        const listeners = this.#hostListeners.get(eventName);
-        if (!listeners) {
+
+        const username = String(data.username ?? "");
+        const secret = String(data.password ?? data.secret ?? "");
+
+        this.#emitHost(Event.Client_Connect_Start, {username});
+
+        // Temporary status listener (cleared on next connect/#resetState).
+        this.#connectStatusHandler = (status) => this.#onConnectStatus(status);
+
+        const handoff = await SessionHandoff.takeHandoffTicket();
+        if (handoff?.ticket) {
+            this.webSocketController.connectWithTicket(username, handoff.ticket, this.#connectStatusHandler);
             return;
         }
-        for (const handler of listeners) {
-            try {
-                handler(payload);
-            } catch (e) {
-                console.error(`SvgClient callEvent(${eventName}) handler failed`, e);
-            }
-        }
-    }
 
-    // --- WebSocket façade ---
-
-    /**
-     * @param {string} username
-     * @param {string} password
-     * @param {Function} [onStatusChange]
-     */
-    connect(username, password, onStatusChange) {
-        this.webSocketController?.connect(username, password, onStatusChange);
+        void location;
+        this.webSocketController.connect(username, secret, this.#connectStatusHandler);
     }
 
     /**
-     * Resume with a short-lived /auth ticket (pop-out handoff).
-     *
-     * @param {string} username
-     * @param {string} ticket
-     * @param {Function} [onStatusChange]
+     * Stop mic and disconnect the voice session.
+     * Emits {@link Event.CLIENT_DISCONNECT} then {@link Event.CLIENT_DISCONNECTED}.
      */
-    connectWithTicket(username, ticket, onStatusChange) {
-        this.webSocketController?.connectWithTicket(username, ticket, onStatusChange);
-    }
-
     disconnect() {
+        this.stopMic();
         this.webSocketController?.disconnect();
+        this.#emitHost(Event.CLIENT_DISCONNECT);
+        this.#emitHost(Event.CLIENT_DISCONNECTED);
     }
 
-    /** @returns {boolean} */
+    /**
+     * Create a short-lived pop-out handoff id from the current /auth ticket.
+     * @returns {string|null}
+     */
+    preparePopoutHandoff() {
+        const ticket = this.webSocketController?.lastTicket;
+        const issuedAt = this.webSocketController?.lastTicketIssuedAt ?? 0;
+        if (!ticket || Date.now() - issuedAt >= 55_000) {
+            return null;
+        }
+        return SessionHandoff.createHandoffPayload({ticket});
+    }
+
+    /** @returns {boolean} WebSocket open (may still be waiting for Minecraft). */
     isConnected() {
         return !!this.webSocketController?.isConnected();
+    }
+
+    /** @returns {boolean} Fully joined after capability handshake. */
+    isJoined() {
+        return !!this.webSocketController?.isJoined?.();
     }
 
     /** @returns {boolean} */
@@ -191,16 +260,6 @@ export class SvgClient {
     /** @returns {{username: string, password: string}|null} */
     getLastCredentials() {
         return this.webSocketController?.lastCredentials ?? null;
-    }
-
-    /** @returns {string|null} */
-    getLastTicket() {
-        return this.webSocketController?.lastTicket ?? null;
-    }
-
-    /** @returns {number} epoch ms when {@link getLastTicket} was issued */
-    getLastTicketIssuedAt() {
-        return this.webSocketController?.lastTicketIssuedAt ?? 0;
     }
 
     /**
@@ -231,12 +290,7 @@ export class SvgClient {
         this.webSocketController?.createGroup(name, password, type);
     }
 
-    // --- Audio façade ---
-
-    /** @returns {AudioRuntime|null} */
-    getAudioRuntime() {
-        return this.audioRuntime || this.audioController?.getAudioRuntime() || null;
-    }
+    // --- Audio façade (device selection stays on client; transmit under voice) ---
 
     /** @returns {Promise<{mics: MediaDeviceInfo[], speakers: MediaDeviceInfo[]}>} */
     getAudioDevices() {
@@ -271,11 +325,6 @@ export class SvgClient {
         this.audioController?.stopMic();
     }
 
-    /** @returns {boolean} */
-    toggleMute() {
-        return this.audioController.toggleMute();
-    }
-
     /**
      * @param {HTMLElement|null} el
      */
@@ -284,39 +333,44 @@ export class SvgClient {
     }
 
     /**
-     * @param {() => string} provider
+     * Whether the audio stack can capture a microphone (for UI device lists).
+     * @returns {boolean}
      */
-    setTransmitModeProvider(provider) {
-        this.audioController?.setTransmitModeProvider(provider);
+    canCaptureMic() {
+        return !!(this.audioRuntime?.canCaptureMic
+            || this.audioController?.getAudioRuntime?.()?.canCaptureMic);
     }
 
-    /**
-     * @param {() => boolean} provider
-     */
-    setPttActiveProvider(provider) {
-        this.audioController?.setPttActiveProvider(provider);
+    // --- Skin / gamepad helpers (instance methods; not static classes) ---
+
+    mcHeadsUrl(identifier, size) {
+        return SkinUrl.mcHeadsUrl(identifier, size);
     }
 
-    /**
-     * @param {number} start
-     * @param {number} stop
-     */
-    setVadThreshold(start, stop) {
-        this.audioController?.setVadThreshold(start, stop);
+    resolveSkinIdentifier(name, uuid) {
+        return SkinUrl.resolveSkinIdentifier(name, uuid);
     }
 
-    /**
-     * @param {number} db
-     */
-    setInputGainDb(db) {
-        this.audioController?.setInputGainDb(db);
+    getConnectedGamepad() {
+        return Gamepad.getConnectedGamepad();
     }
 
-    /**
-     * @param {(energy: number) => void} cb
-     */
-    setEnergyCallback(cb) {
-        this.audioController?.setEnergyCallback(cb);
+    getGamepadButtonName(index) {
+        return Gamepad.getGamepadButtonName(index);
+    }
+
+    #onConnectStatus(status) {
+        // Host STATUS_CHANGE is already bridged; map high-level connect lifecycle here.
+        if (status?.waitingForMinecraft) {
+            this.#emitHost(Event.CLIENT_CONNECTING, status);
+            return;
+        }
+        if (status?.connected) {
+            this.#emitHost(Event.Client_Connected, status);
+            this.#emitHost(Event.CLIENT_CONNECTED, status);
+            return;
+        }
+        this.#emitHost(Event.CLIENT_DISCONNECTED, status);
     }
 
     #wireBuiltinEvents() {
@@ -364,39 +418,45 @@ export class SvgClient {
     }
 }
 
-// --- Public static surface (also available as SvgClient.* after /svg.js) ---
+/** Prototype maps so custom UIs can read names before constructing. */
+SvgClient.prototype.Event = Event;
+SvgClient.prototype.DisconnectPolicy = SvgWebSocket.DisconnectPolicy;
+SvgClient.prototype.DEFAULT_VAD_START = SvgAudio.DEFAULT_VAD_START;
+SvgClient.prototype.DEFAULT_VAD_STOP = SvgAudio.DEFAULT_VAD_STOP;
+SvgClient.prototype.SKIN_FALLBACK = SkinUrl.SKIN_FALLBACK;
 
-SvgClient.Event = Event;
-SvgClient.CallableEvent = CallableEvent;
-SvgClient.Logger = Logger;
-SvgClient.DisconnectPolicy = SvgWebSocket.DisconnectPolicy;
-SvgClient.DEFAULT_VAD_START = SvgAudio.DEFAULT_VAD_START;
-SvgClient.DEFAULT_VAD_STOP = SvgAudio.DEFAULT_VAD_STOP;
+/** Saved login helper (not a SvgClient static class). */
+export function savedLogin() {
+    return SvgWebSocket.savedLogin();
+}
 
-SvgClient.SKIN_FALLBACK = SkinUrl.SKIN_FALLBACK;
-SvgClient.setFloodgateUsernamePrefix = SkinUrl.setFloodgateUsernamePrefix;
-SvgClient.mcHeadsUrl = SkinUrl.mcHeadsUrl;
-SvgClient.resolveSkinIdentifier = SkinUrl.resolveSkinIdentifier;
-
-SvgClient.getPrefs = ReceiveVolumes.getPrefs;
-SvgClient.setMaster = ReceiveVolumes.setMaster;
-SvgClient.isDeafened = ReceiveVolumes.isDeafened;
-SvgClient.toggleDeafen = ReceiveVolumes.toggleDeafen;
-SvgClient.setOther = ReceiveVolumes.setOther;
-SvgClient.setPlayer = ReceiveVolumes.setPlayer;
-SvgClient.getPlayerPercent = ReceiveVolumes.getPlayerPercent;
-SvgClient.getVolumeRows = ReceiveVolumes.getVolumeRows;
-SvgClient.isSpeaking = ReceiveVolumes.isSpeaking;
-SvgClient.onSpeakingChange = ReceiveVolumes.onSpeakingChange;
-SvgClient.onVolumesChange = ReceiveVolumes.onVolumesChange;
-
-SvgClient.getConnectedGamepad = Gamepad.getConnectedGamepad;
-SvgClient.getGamepadButtonName = Gamepad.getGamepadButtonName;
-
-SvgClient.createHandoffPayload = SessionHandoff.createHandoffPayload;
-SvgClient.takeHandoffTicket = SessionHandoff.takeHandoffTicket;
-SvgClient.savedLogin = SvgWebSocket.savedLogin.bind(SvgWebSocket);
+/** Logger for optional UI console lines (prefer listening to {@link Event.LOG}). */
+export {Logger};
 
 if (typeof globalThis !== "undefined") {
     globalThis.SvgClient = SvgClient;
+    globalThis.SvgSavedLogin = savedLogin;
+    globalThis.SvgLogger = Logger;
+    // Free helpers (not SvgClient statics) for UI modules that need skins/gamepads.
+    globalThis.SvgMcHeadsUrl = SkinUrl.mcHeadsUrl;
+    globalThis.SvgResolveSkinIdentifier = SkinUrl.resolveSkinIdentifier;
+    globalThis.SvgGetConnectedGamepad = Gamepad.getConnectedGamepad;
+    globalThis.SvgGetGamepadButtonName = Gamepad.getGamepadButtonName;
+    globalThis.SvgOnVolumesChange = onVolumesChange;
+    globalThis.SvgOnSpeakingChange = onSpeakingChange;
+
+    // Sourcemaps ship as svg.js.map but are not linked (external) so browsers do not
+    // download them unless debug is on — then we log the map URL for DevTools.
+    try {
+        const debugOn = globalThis.debug === true
+            || (typeof localStorage !== "undefined" && localStorage.getItem("debug") === "true");
+        if (debugOn && typeof document !== "undefined") {
+            const base = document.currentScript?.src || globalThis.location?.href;
+            if (base) {
+                console.info("[SVG] debug: source map at", new URL("svg.js.map", base).href);
+            }
+        }
+    } catch {
+        // ignore
+    }
 }

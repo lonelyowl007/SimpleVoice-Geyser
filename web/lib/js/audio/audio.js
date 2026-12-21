@@ -294,7 +294,8 @@ export class SvgAudio {
 
         if (this.micIndicator) {
             if (mode === "ptt") {
-                this.micIndicator.classList.toggle("active", !this.muted && pttActive);
+                // PTT: presses own transmission; mute is ignored in this mode.
+                this.micIndicator.classList.toggle("active", pttActive);
             } else {
                 if (speech && !this.muted) {
                     this.micActiveUntil = now + SvgAudio.MIC_HOLD_MS;
@@ -309,9 +310,10 @@ export class SvgAudio {
     }
 
     shouldSendPacket(mode, speech, pttActive) {
+        // PTT: UI reports presses only; mute is ignored. VAD: mute applies; PTT ignored.
+        if (mode === "ptt") return pttActive;
         if (this.muted) return false;
         if (mode === "voice") return speech;
-        if (mode === "ptt") return pttActive;
         return false;
     }
 

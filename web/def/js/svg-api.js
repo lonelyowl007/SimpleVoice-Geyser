@@ -1,6 +1,8 @@
 /**
  * Bridge to the bundled library global ({@code svg.js}).
  * Default UI modules must import from here — never from {@code web/lib/**}.
+ *
+ * Audio/volume/transmit APIs live on {@code client.voice}; do not call library events.
  */
 
 const Api = globalThis.SvgClient;
@@ -10,33 +12,19 @@ if (!Api) {
 }
 
 export const SvgClient = Api;
-export const Event = Api.Event;
-export const CallableEvent = Api.CallableEvent;
-export const Logger = Api.Logger;
-export const DisconnectPolicy = Api.DisconnectPolicy;
-export const DEFAULT_VAD_START = Api.DEFAULT_VAD_START;
-export const DEFAULT_VAD_STOP = Api.DEFAULT_VAD_STOP;
+/** Event name map from the library instance prototype. */
+export const Event = Api.prototype.Event;
+export const DisconnectPolicy = Api.prototype.DisconnectPolicy;
+export const DEFAULT_VAD_START = Api.prototype.DEFAULT_VAD_START;
+export const DEFAULT_VAD_STOP = Api.prototype.DEFAULT_VAD_STOP;
+export const SKIN_FALLBACK = Api.prototype.SKIN_FALLBACK;
 
-export const SKIN_FALLBACK = Api.SKIN_FALLBACK;
-export const setFloodgateUsernamePrefix = Api.setFloodgateUsernamePrefix.bind(Api);
-export const mcHeadsUrl = Api.mcHeadsUrl.bind(Api);
-export const resolveSkinIdentifier = Api.resolveSkinIdentifier.bind(Api);
+export const Logger = globalThis.SvgLogger;
+export const savedLogin = globalThis.SvgSavedLogin;
 
-export const getPrefs = Api.getPrefs.bind(Api);
-export const setMaster = Api.setMaster.bind(Api);
-export const isDeafened = Api.isDeafened.bind(Api);
-export const toggleDeafen = Api.toggleDeafen.bind(Api);
-export const setOther = Api.setOther.bind(Api);
-export const setPlayer = Api.setPlayer.bind(Api);
-export const getPlayerPercent = Api.getPlayerPercent.bind(Api);
-export const getVolumeRows = Api.getVolumeRows.bind(Api);
-export const isSpeaking = Api.isSpeaking.bind(Api);
-export const onSpeakingChange = Api.onSpeakingChange.bind(Api);
-export const onVolumesChange = Api.onVolumesChange.bind(Api);
-
-export const getConnectedGamepad = Api.getConnectedGamepad.bind(Api);
-export const getGamepadButtonName = Api.getGamepadButtonName.bind(Api);
-
-export const createHandoffPayload = Api.createHandoffPayload.bind(Api);
-export const takeHandoffTicket = Api.takeHandoffTicket.bind(Api);
-export const savedLogin = Api.savedLogin.bind(Api);
+export const mcHeadsUrl = (...args) => globalThis.SvgMcHeadsUrl(...args);
+export const resolveSkinIdentifier = (...args) => globalThis.SvgResolveSkinIdentifier(...args);
+export const getConnectedGamepad = (...args) => globalThis.SvgGetConnectedGamepad(...args);
+export const getGamepadButtonName = (...args) => globalThis.SvgGetGamepadButtonName(...args);
+export const onVolumesChange = (handler) => globalThis.SvgOnVolumesChange(handler);
+export const onSpeakingChange = (handler) => globalThis.SvgOnSpeakingChange(handler);

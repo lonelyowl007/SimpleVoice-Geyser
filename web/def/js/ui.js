@@ -1,13 +1,6 @@
 import {
     Logger,
-    DEFAULT_VAD_START,
-    Event as SvgEvent,
-    getPrefs,
-    setMaster,
-    isDeafened,
-    toggleDeafen,
-    createHandoffPayload,
-    takeHandoffTicket
+    Event as SvgEvent
 } from "./svg-api.js";
 import {SvgLang} from "./utils/lang.js";
 import {bindPasswordReveal} from "./utils/password-reveal.js";
@@ -22,34 +15,11 @@ import {setPopoutHandoffProvider} from "./theme.js";
  * @import {SvgUIOptions, PttElements} from "./utils/internal-types.js"
  */
 
-const VAD_SLIDER_KEY = "svgVadSensitivity";
-/** New SVC-style mic gain in dB (0…24). */
-const GAIN_DB_KEY = "svgMicGainDb";
-/** Legacy percent key — migrated once into {@link GAIN_DB_KEY}. */
-const GAIN_SLIDER_KEY_LEGACY = "svgMicGainPercent";
-const GAIN_AUTO_KEY = "svgMicGainAuto";
 /** Soft clip warning threshold shown under the gain slider (matches SVC). */
 const GAIN_WARN_DB = 10;
 const GAIN_MAX_DB = 24;
 /** Energy display reference (RMS²-ish scale via sqrt). */
 const ENERGY_DISPLAY_REF = 0.0005;
-
-/**
- * @returns {number} saved mic gain in dB (0…24)
- */
-function loadSavedGainDb() {
-    const rawDb = Number(localStorage.getItem(GAIN_DB_KEY));
-    if (Number.isFinite(rawDb)) {
-        return Math.max(0, Math.min(GAIN_MAX_DB, Math.round(rawDb)));
-    }
-    // Migrate old 50–600% slider → approximate dB
-    const legacyPct = Number(localStorage.getItem(GAIN_SLIDER_KEY_LEGACY));
-    if (Number.isFinite(legacyPct) && legacyPct > 0) {
-        const db = Math.round(20 * Math.log10(Math.max(0.01, legacyPct / 100)));
-        return Math.max(0, Math.min(GAIN_MAX_DB, db));
-    }
-    return 0;
-}
 
 export class SvgUI {
 
@@ -70,7 +40,6 @@ export class SvgUI {
      */
     constructor(options = {}) {
         this.client = options.client;
-        this.audioRuntime = options.audioRuntime;
 
         this.form = options.form;
         this.audio = options.audio;
@@ -79,25 +48,9 @@ export class SvgUI {
 
         this.pttController = null;
         this.screenRouter = null;
-        this._lastVadStart = DEFAULT_VAD_START;
+        this._lastVadStart = this.client.DEFAULT_VAD_START;
         /** Smoothed energy for the VAD meter (EMA). */
         this._smoothedVadEnergy = 0;
-    }
-
-    /**
-     * Map sensitivity slider (1=most sensitive … 100=least) to VAD thresholds.
-     * Midpoint 50 uses {@link DEFAULT_VAD_START}; curve is gentler at the noisy end.
-     * @param {number} slider
-     * @returns {{start: number, stop: number}}
-     */
-    static sensitivityToThresholds(slider) {
-        const clamped = Math.max(1, Math.min(100, Number(slider) || 50));
-        const t = (clamped - 1) / 99;
-        // 0.3 … ~3.0 — less extreme than the old 0.25…4 curve so mid stays usable
-        const mult = 0.3 * Math.pow(10, t);
-        const start = DEFAULT_VAD_START * mult;
-        const stop = start * 0.5;
-        return { start, stop };
     }
 
     setSelectUnavailable(select, label) {
@@ -306,24 +259,36 @@ export class SvgUI {
 
     #leaveVoice() {
         // Cancel pending wait or leave a full session (open socket and/or waiting flag).
-        if (!this.client.isConnected()
+        if (!this.client.isJoined()
                 && !this.client.isWaitingForMinecraft()) {
             return;
         }
+        // disconnect() stops the mic and emits CLIENT_DISCONNECT for UI cleanup.
         this.client.disconnect();
-        this.client.stopMic();
+    }
+
+    #onClientDisconnectUi() {
         this.pttController?.reset();
         this.screenRouter?.reset();
         this.groupsUI?.reset();
         document.body.classList.remove("pending-minecraft-join");
         hidePlayerIdentity();
         SvgLang.setElement(this.form.joinButton, "joinBtnUnconnectedLabel");
+        const statusEl = this.form.statusEl;
+        if (statusEl) {
+            SvgLang.setElement(statusEl, "statusDisconnectedLabel");
+            statusEl.classList.remove("connected");
+            statusEl.classList.add("disconnected");
+        }
+        if (this.audio?.micSelect) {
+            this.audio.micSelect.disabled = false;
+        }
+        if (this.audio?.speakerSelect) {
+            this.audio.speakerSelect.disabled = false;
+        }
     }
 
     async init() {
-
-        let handoffTicket = null;
-
         const {
             formEl,
             joinButton,
@@ -399,6 +364,7 @@ export class SvgUI {
         });
 
         this.adjustVolumesUI = new AdjustVolumesUI({
+            client: this.client,
             root: volumesRoot,
             listEl: volumesList,
             searchInput: volumesSearch
@@ -476,6 +442,7 @@ export class SvgUI {
 
         this.pttController =
             new PttController( /** @type {PttElements} */{
+                client: this.client,
                 micCard: micCard,
                 transmitModeSelect: transmitModeSelect,
                 activationMethodBtn: activationMethodBtn,
@@ -495,17 +462,53 @@ export class SvgUI {
 
         this.pttController.init();
 
-        this.client.setTransmitModeProvider(
-            () =>
-                this.pttController.isPttMode()
-                    ? "ptt"
-                    : "voice"
-        );
+        this.client.registerEvent(SvgEvent.CLIENT_DISCONNECT, () => {
+            this.#onClientDisconnectUi();
+        }, true);
 
-        this.client.setPttActiveProvider(
-            () =>
-                this.pttController.isPttActive()
-        );
+        this.client.registerEvent(SvgEvent.STATUS_CHANGE, async (status) => {
+            if (status.waitingForMinecraft) {
+                document.body.classList.add("pending-minecraft-join");
+                document.body.classList.remove("connected");
+                SvgLang.setElement(statusEl, "joinWaitMinecraft");
+                statusEl.classList.remove("connected");
+                statusEl.classList.add("disconnected");
+                SvgLang.setElement(joinButton, "joinBtnCancelWaitLabel");
+                return;
+            }
+
+            if (status.connected) {
+                document.body.classList.remove("pending-minecraft-join");
+                this.screenRouter?.reset();
+
+                statusEl.classList.remove("disconnected");
+                statusEl.classList.add("connected");
+                showPlayerIdentity(
+                    status.username || usernameInput.value || "",
+                    status.uuid
+                );
+                SvgLang.setElement(joinButton, "joinBtnConnectedLabel");
+
+                if (this.client.canCaptureMic()) {
+                    try {
+                        await this.client.startMic(micSelect.value);
+                    } catch (error) {
+                        console.error(error);
+                        Logger.log(
+                            "Failed to start microphone. Receive/chat still available."
+                        );
+                    }
+                } else {
+                    Logger.log(
+                        "[Audio] Mic capture unsupported in this browser/context. Joined in compatibility mode."
+                    );
+                }
+                return;
+            }
+
+            // Disconnected path without CLIENT_DISCONNECT (e.g. remote close).
+            this.#onClientDisconnectUi();
+        }, true);
 
         formEl.addEventListener("submit", async e => {
                 e.preventDefault();
@@ -517,74 +520,17 @@ export class SvgUI {
                     return;
                 }
 
-                const connect = handoffTicket
-                    ? this.client.connectWithTicket.bind(this.client, usernameInput.value, handoffTicket)
-                    : this.client.connect.bind(this.client, usernameInput.value, passwordInput.value);
-                handoffTicket = null;
-                connect(
-
-                    async (status) => {
-                        if (status.waitingForMinecraft) {
-                            document.body.classList.add("pending-minecraft-join");
-                            document.body.classList.remove("connected");
-                            SvgLang.setElement(statusEl, "joinWaitMinecraft");
-                            statusEl.classList.remove("connected");
-                            statusEl.classList.add("disconnected");
-                            SvgLang.setElement(joinButton, "joinBtnCancelWaitLabel");
-                            return;
-                        }
-
-                        if (status.connected) {
-                            document.body.classList.remove("pending-minecraft-join");
-                            this.screenRouter?.reset();
-
-                            statusEl.classList.remove("disconnected");
-                            statusEl.classList.add("connected");
-                            showPlayerIdentity(
-                                status.username || usernameInput.value || "",
-                                status.uuid
-                            );
-                            SvgLang.setElement(joinButton, "joinBtnConnectedLabel");
-                            const runtime = this.client.getAudioRuntime();
-
-                            if (runtime.canCaptureMic) {
-
-                                try {
-                                    await this.client.startMic(micSelect.value);
-                                } catch (error) {
-                                    console.error(error);
-
-                                    Logger.log(
-                                        "Failed to start microphone. Receive/chat still available."
-                                    );
-                                }
-                            } else {
-
-                                Logger.log(
-                                    "[Audio] Mic capture unsupported in this browser/context. Joined in compatibility mode."
-                                );
-                            }
-                        } else {
-                            document.body.classList.remove("pending-minecraft-join");
-                            this.screenRouter?.reset();
-                            hidePlayerIdentity();
-                            SvgLang.setElement(statusEl, "statusDisconnectedLabel");
-                            statusEl.classList.remove("connected");
-                            statusEl.classList.add("disconnected");
-                            micSelect.disabled = false;
-                            speakerSelect.disabled = false;
-                            this.pttController.reset();
-                            SvgLang.setElement(joinButton, "joinBtnUnconnectedLabel");
-                        }
-                    }
-                );
+                await this.client.connect({
+                    username: usernameInput.value,
+                    password: passwordInput.value
+                }, window.location);
             }
         );
 
         muteBtn.addEventListener("click",
             () => {
-
-                const muted = this.client.toggleMute();
+                const unmuted = this.client.voice.toggleMute();
+                const muted = !unmuted;
 
                 this.pttController.setMuted(muted);
 
@@ -610,9 +556,9 @@ export class SvgUI {
                         : (SvgLang.string("muteSpeakerMuteLabel") || "Mute speaker")
                 );
             };
-            syncDeafenUi(isDeafened());
+            syncDeafenUi(this.client.voice.isDeafened());
             muteSpeakerBtn.addEventListener("click", () => {
-                syncDeafenUi(toggleDeafen());
+                syncDeafenUi(this.client.voice.toggleDeafen());
             });
         }
 
@@ -636,10 +582,8 @@ export class SvgUI {
 
                 localStorage.setItem("preferredMic", micSelect.value);
 
-                if (this.client.isConnected()) {
-                    const runtime = this.client.getAudioRuntime();
-
-                    if (!runtime.canCaptureMic) {
+                if (this.client.isJoined() || this.client.isConnected()) {
+                    if (!this.client.canCaptureMic()) {
                         Logger.debug(
                             "[Audio] Mic capture unavailable, cannot switch microphone."
                         );
@@ -657,28 +601,14 @@ export class SvgUI {
             }
         );
 
-        const runtime =
-            this.audioRuntime ||
-            this.client.getAudioRuntime();
+        // Pop-out: library owns ticket handoff.
+        setPopoutHandoffProvider(() => this.client.preparePopoutHandoff());
 
-        if (runtime?.degradedReason) {
-            Logger.log(
-                `[Audio] ${runtime.degradedReason}`
-            );
-        }
-
-        // Pop-out: hand off a short-lived /auth WebSocket ticket.
-        setPopoutHandoffProvider(() => {
-            const ticket = this.client.getLastTicket();
-            if (!ticket || Date.now() - this.client.getLastTicketIssuedAt() >= 55_000) {
-                return null;
-            }
-            return createHandoffPayload({ticket});
-        });
-
-        const handoff = await takeHandoffTicket();
-        if (handoff?.ticket && !this.client.isConnected()) {
-            handoffTicket = handoff.ticket;
+        // Pop-out child: connect() consumes handoff from the URL hash.
+        if (typeof window !== "undefined"
+                && window.location.hash
+                && window.location.hash.includes("handoff")
+                && !this.client.isJoined()) {
             passwordInput.value = "";
             formEl.dispatchEvent(new Event("submit", {bubbles: true, cancelable: true}));
         }
@@ -711,34 +641,27 @@ export class SvgUI {
             masterValueLabel
         } = els;
 
-        const savedSensitivity = Number(localStorage.getItem(VAD_SLIDER_KEY));
-        vadSlider.value = String(
-            Number.isFinite(savedSensitivity)
-                ? Math.max(1, Math.min(100, savedSensitivity))
-                : 50
-        );
+        const voice = this.client.voice;
+        vadSlider.value = String(voice.getVadSensitivity());
 
-        let gainAuto = localStorage.getItem(GAIN_AUTO_KEY) === "1";
-        let savedGainDb = loadSavedGainDb();
         gainSlider.min = "0";
         gainSlider.max = String(GAIN_MAX_DB);
         gainSlider.step = "1";
-        gainSlider.value = String(savedGainDb);
+        gainSlider.value = String(voice.getGainDb());
 
         const applySensitivity = () => {
-            const { start, stop } = SvgUI.sensitivityToThresholds(Number(vadSlider.value));
-            this._lastVadStart = start;
-            this.client.setVadThreshold(start, stop);
-            localStorage.setItem(VAD_SLIDER_KEY, vadSlider.value);
-            this.#updateVadMarker(vadMarker, start);
+            voice.setVadSensitivity(Number(vadSlider.value));
+            this._lastVadStart = voice.getVadStartThreshold();
+            this.#updateVadMarker(vadMarker, this._lastVadStart);
         };
 
         const syncGainUi = () => {
-            const db = gainAuto ? 0 : Math.max(0, Math.min(GAIN_MAX_DB, Math.round(Number(gainSlider.value) || 0)));
+            const gainAuto = voice.isGainAuto();
             if (!gainAuto) {
-                savedGainDb = db;
-                gainSlider.value = String(db);
+                voice.setGain(Number(gainSlider.value) || 0);
+                gainSlider.value = String(voice.getGainDb());
             }
+            const db = gainAuto ? 0 : voice.getGainDb();
             const prefix = SvgLang.string("micGainLabel") || "Microphone Gain";
             gainValueLabel.textContent = `${prefix}: ${db} dB`;
             gainSlider.disabled = gainAuto;
@@ -756,9 +679,6 @@ export class SvgUI {
                 const showWarn = !gainAuto && db > GAIN_WARN_DB;
                 gainWarnEl.classList.toggle("dev-hidden", !showWarn);
             }
-            this.client.setInputGainDb(db);
-            localStorage.setItem(GAIN_DB_KEY, String(savedGainDb));
-            localStorage.setItem(GAIN_AUTO_KEY, gainAuto ? "1" : "0");
         };
 
         const applyMaster = () => {
@@ -769,27 +689,28 @@ export class SvgUI {
             const rounded = Math.max(0, Math.min(400, Math.round(percent)));
             const prefix = SvgLang.string("voiceChatVolumeLabel") || "Voice Chat Volume";
             masterValueLabel.textContent = `${prefix}: ${rounded}%`;
-            setMaster(rounded, { notify: false });
+            voice.setMaster(rounded, { notify: false });
         };
 
         if (masterSlider) {
             masterSlider.max = "400";
-            masterSlider.value = String(getPrefs().master ?? 100);
+            masterSlider.value = String(voice.getPrefs().master ?? 100);
             masterSlider.addEventListener("input", applyMaster);
             applyMaster();
         }
 
         vadSlider.addEventListener("input", applySensitivity);
         gainSlider.addEventListener("input", () => {
-            if (gainAuto) {
+            if (voice.isGainAuto()) {
                 return;
             }
             syncGainUi();
         });
         gainModeBtn?.addEventListener("click", () => {
-            gainAuto = !gainAuto;
-            if (!gainAuto) {
-                gainSlider.value = String(savedGainDb);
+            if (voice.isGainAuto()) {
+                voice.setGain(Number(gainSlider.value) || voice.getGainDb());
+            } else {
+                voice.setGainAuto();
             }
             syncGainUi();
         });
@@ -797,9 +718,9 @@ export class SvgUI {
         applySensitivity();
         syncGainUi();
 
-        this.client.setEnergyCallback((energy) => {
+        this.client.registerEvent(SvgEvent.On_VAD_ENERGY_CHANGE, (energy) => {
             this.#updateVadEnergyBar(vadEnergyBar, energy);
-        });
+        }, true);
     }
 
     /**

@@ -705,43 +705,39 @@ export class SvgLang {
     static #jsElementMap = new Map();
 
     /**
-     * Loads public branding / default language from the plugin.
+     * Apply branding fields from {@link SvgClient#config} (library owns the fetch).
+     * @param {object} [config]
      */
-    static async loadWebConfig() {
-        try {
-            const url = new URL("svg-web-config.json", window.location.href);
-            const response = await fetch(url.href, { cache: "no-store" });
-            if (!response.ok) {
-                return;
-            }
-            const data = await response.json();
-            if (typeof data.defaultLanguage === "string" && data.defaultLanguage.trim()) {
-                SvgLang.serverDefaultLanguage = data.defaultLanguage.trim().toLowerCase().slice(0, 2);
-            }
-            if (typeof data.serverName === "string" && data.serverName.trim()) {
-                SvgLang.webBranding.serverName = data.serverName.trim();
-            }
-            if (typeof data.tagline === "string") {
-                SvgLang.webBranding.tagline = data.tagline.trim();
-            }
-            if (Number.isFinite(data.joinTimeoutSeconds)) {
-                SvgLang.webBranding.joinTimeoutSeconds = Math.max(
-                    1,
-                    Math.floor(Number(data.joinTimeoutSeconds))
-                );
-            }
-            if (typeof data.defaultTheme === "string") {
-                const theme = data.defaultTheme.trim().toLowerCase();
-                SvgLang.webBranding.defaultTheme =
-                    theme === "light" || theme === "dark" ? theme : "light";
-            }
-            if (typeof data.floodgateUsernamePrefix === "string") {
-                SvgLang.webBranding.floodgateUsernamePrefix = data.floodgateUsernamePrefix;
-            }
-            SvgLang.webBranding.authType = ["token", "both"].includes(data.authType) ? data.authType : "password";
-        } catch (error) {
-            Logger.debug("Web config fetch failed; using defaults.");
+    static applyFromConfig(config) {
+        if (!config || typeof config !== "object") {
+            return;
         }
+        if (typeof config.defaultLanguage === "string" && config.defaultLanguage.trim()) {
+            SvgLang.serverDefaultLanguage = config.defaultLanguage.trim().toLowerCase().slice(0, 2);
+        }
+        if (typeof config.serverName === "string" && config.serverName.trim()) {
+            SvgLang.webBranding.serverName = config.serverName.trim();
+        }
+        if (typeof config.tagline === "string") {
+            SvgLang.webBranding.tagline = config.tagline.trim();
+        }
+        if (Number.isFinite(config.joinTimeoutSeconds)) {
+            SvgLang.webBranding.joinTimeoutSeconds = Math.max(
+                1,
+                Math.floor(Number(config.joinTimeoutSeconds))
+            );
+        }
+        if (typeof config.defaultTheme === "string") {
+            const theme = config.defaultTheme.trim().toLowerCase();
+            SvgLang.webBranding.defaultTheme =
+                theme === "light" || theme === "dark" ? theme : "light";
+        }
+        if (typeof config.floodgateUsernamePrefix === "string") {
+            SvgLang.webBranding.floodgateUsernamePrefix = config.floodgateUsernamePrefix;
+        }
+        SvgLang.webBranding.authType = ["token", "both"].includes(config.authType)
+            ? config.authType
+            : "password";
     }
 
     /**

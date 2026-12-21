@@ -5,17 +5,17 @@ import {SvgLang} from "./utils/lang.js";
  * @import {PttElements} from "./utils/internal-types.js"
  */
 
-const TRANSMIT_MODE_KEY = "svgTransmitMode";
 const PTT_BINDING_KEY = "svgPttBinding";
 const ALLOW_BACKGROUND_PTT_KEY = "svgAllowBackgroundPtt";
 
 export class PttController {
 
     /**
-     * @param {PttElements} elements
+     * @param {PttElements & {client?: import("./svg-api.js").SvgClient}} elements
      */
     constructor(elements) {
         this.elements = elements;
+        this.client = elements.client;
 
         this.pttSources = new Set();
 
@@ -31,10 +31,12 @@ export class PttController {
     // ==================================================
 
     init() {
-        this.elements.transmitModeSelect.value = localStorage.getItem(TRANSMIT_MODE_KEY) || "voice";
+        const voice = this.client?.voice;
+        const mode = voice?.getTransmitMode?.() || "voice";
+        this.elements.transmitModeSelect.value = mode === "ptt" ? "ptt" : "voice";
 
         this.elements.transmitModeSelect.addEventListener("change", () => {
-            localStorage.setItem(TRANSMIT_MODE_KEY, this.#getTransmitMode());
+            this.#syncTransmitModeToLib();
             this.#updateTransmitModeUi();
         });
 
@@ -42,7 +44,7 @@ export class PttController {
             this.elements.activationMethodBtn.addEventListener("click", () => {
                 const next = this.#getTransmitMode() === "ptt" ? "voice" : "ptt";
                 this.elements.transmitModeSelect.value = next;
-                localStorage.setItem(TRANSMIT_MODE_KEY, next);
+                this.#syncTransmitModeToLib();
                 this.#updateTransmitModeUi();
             });
         }
@@ -190,16 +192,16 @@ export class PttController {
     }
 
     isPttActive() {
-        return !this.muted && this.pttSources.size > 0;
+        // Lib owns PTT gate; UI tracks sources and reports presses.
+        return this.pttSources.size > 0;
     }
 
     setMuted(value) {
         this.muted = value;
-
-        if (this.muted) {
+        // In PTT mode mute is ignored by the lib; still clear UI holds when muted for chrome.
+        if (this.muted && !this.isPttMode()) {
             this.#clearPttSources();
         }
-
         this.#updatePttButtons();
     }
 
@@ -250,18 +252,42 @@ export class PttController {
         return this.elements.transmitModeSelect.value === "ptt" ? "ptt" : "voice";
     }
 
+    #syncTransmitModeToLib() {
+        const voice = this.client?.voice;
+        if (!voice) {
+            return;
+        }
+        const mode = this.#getTransmitMode() === "ptt" ? voice.PTT : voice.VAD;
+        voice.setTransmitMode(mode);
+    }
+
+    #syncPttToLib() {
+        const voice = this.client?.voice;
+        if (!voice) {
+            return;
+        }
+        if (this.pttSources.size > 0) {
+            voice.pttOn();
+        } else {
+            voice.pttOff();
+        }
+    }
+
     #addPttSource(sourceId) {
         this.pttSources.add(sourceId);
+        this.#syncPttToLib();
         this.#updatePttButtons();
     }
 
     #removePttSource(sourceId) {
         this.pttSources.delete(sourceId);
+        this.#syncPttToLib();
         this.#updatePttButtons();
     }
 
     #clearPttSources() {
         this.pttSources.clear();
+        this.#syncPttToLib();
         this.#updatePttButtons();
     }
 
@@ -278,6 +304,7 @@ export class PttController {
             this.pttSources.add(sourceId);
         }
 
+        this.#syncPttToLib();
         this.#updatePttButtons();
     }
 

@@ -1,11 +1,6 @@
 import {SvgLang} from "./utils/lang.js";
 import {
-    getPrefs,
-    getVolumeRows,
     onVolumesChange,
-    setMaster,
-    setOther,
-    setPlayer,
     mcHeadsUrl,
     SKIN_FALLBACK
 } from "./svg-api.js";
@@ -32,12 +27,14 @@ function formatAmplification(percent) {
 export class AdjustVolumesUI {
     /**
      * @param {{
+     *   client: import("./svg-api.js").SvgClient,
      *   root: HTMLElement,
      *   listEl: HTMLElement,
      *   searchInput: HTMLInputElement
      * }} els
      */
     constructor(els) {
+        this.client = els.client;
         this.root = els.root;
         this.listEl = els.listEl;
         this.searchInput = els.searchInput;
@@ -62,8 +59,9 @@ export class AdjustVolumesUI {
     }
 
     render() {
-        const prefs = getPrefs();
-        const rows = getVolumeRows().filter((row) => {
+        const voice = this.client.voice;
+        const prefs = voice.getPrefs();
+        const rows = voice.getVolumeRows().filter((row) => {
             if (row.kind !== "player") {
                 return false;
             }
@@ -90,9 +88,10 @@ export class AdjustVolumesUI {
 
     /**
      * @param {{ key: string, kind: string, uuid: string|null, name: string }} row
-     * @param {import("./audio/receive-volumes.js").VolumePrefs|ReturnType<typeof getPrefs>} prefs
+     * @param {*} prefs
      */
     #buildRow(row, prefs) {
+        const voice = this.client.voice;
         const entry = row.kind === "master"
             ? { percent: prefs.master, muted: false }
             : row.kind === "other"
@@ -169,11 +168,11 @@ export class AdjustVolumesUI {
             updateAmpLabel(value);
             const silent = { notify: false };
             if (row.kind === "master") {
-                setMaster(value, silent);
+                voice.setMaster(value, silent);
             } else if (row.kind === "other") {
-                setOther(value, false, silent);
+                voice.setOther(value, false, silent);
             } else {
-                setPlayer(row.uuid, value, false, silent);
+                voice.setPlayer(row.uuid, value, false, silent);
             }
         });
         bar.appendChild(slider);
