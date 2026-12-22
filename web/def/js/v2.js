@@ -17,7 +17,7 @@ try {
 }
 
 const client = SvgBuilder.fromDocument().build();
-await client.load();
+await client.load(window.location);
 SvgLang.applyFromConfig(client.config);
 
 if (client.config.authType !== "password") {
@@ -47,37 +47,6 @@ const ALERT_AUTO_DISMISS_MS = 60_000;
 const alertOverlay = document.getElementById("alertOverlay");
 const alertMessage = document.getElementById("alertMessage");
 let alertDismissTimer = null;
-
-const pendingJoinSecondsEl = document.getElementById("pendingJoinSeconds");
-let pendingJoinCountdownTimer = null;
-
-function stopPendingJoinCountdown() {
-    if (pendingJoinCountdownTimer !== null) {
-        clearInterval(pendingJoinCountdownTimer);
-        pendingJoinCountdownTimer = null;
-    }
-    document.body.classList.remove("pending-minecraft-join");
-}
-
-function startPendingJoinCountdown(joinTimeoutSeconds) {
-    stopPendingJoinCountdown();
-    document.body.classList.add("pending-minecraft-join");
-    let remaining = Number.isFinite(joinTimeoutSeconds)
-        ? Math.max(1, Math.floor(joinTimeoutSeconds))
-        : (SvgLang.webBranding.joinTimeoutSeconds || 60);
-    if (pendingJoinSecondsEl) {
-        pendingJoinSecondsEl.textContent = String(remaining);
-    }
-    pendingJoinCountdownTimer = setInterval(() => {
-        remaining -= 1;
-        if (pendingJoinSecondsEl) {
-            pendingJoinSecondsEl.textContent = String(Math.max(0, remaining));
-        }
-        if (remaining <= 0) {
-            stopPendingJoinCountdown();
-        }
-    }, 1000);
-}
 
 function hideAlertOverlay() {
     if (alertDismissTimer !== null) {
@@ -112,25 +81,15 @@ document.getElementById("chatInput").addEventListener("keydown", (event) => {
     }
 });
 
-// Countdown: listen for library connect lifecycle (not UI-emitted events).
-client.registerEvent(Event.CLIENT_CONNECTING, (status) => {
-    startPendingJoinCountdown(status?.joinTimeoutSeconds);
-}, true);
-
-client.registerEvent(Event.CLIENT_CONNECTED, () => {
-    stopPendingJoinCountdown();
-}, true);
-
 const DISCONNECT_ALERTS = {
     outdated: () => SvgLang.string("alertOutdatedClient"),
-    fatal: () => SvgLang.string("alertFatalDisconnect"),
+    fatal: (detail) => detail || SvgLang.string("alertFatalDisconnect"),
     server_shutdown: (detail) => `${SvgLang.string("alertServerShutdownPrefix")} ${detail || ""}`.trim(),
-    timeout: () => SvgLang.string("alertJoinWaitExpired"),
+    timeout: (detail) => detail || SvgLang.string("alertJoinWaitExpired"),
     no_reconnect: () => SvgLang.string("alertNotReconnecting")
 };
 
 client.registerEvent(Event.CLIENT_CONNECTED, () => {
-    stopPendingJoinCountdown();
     document.body.classList.add("connected");
     // Disable join credentials so browsers stop treating chat as a password/username field.
     const username = document.getElementById("username");
@@ -150,7 +109,6 @@ client.registerEvent(Event.CLIENT_CONNECTED, () => {
 }, true);
 
 client.registerEvent(Event.CLIENT_DISCONNECTED, (status) => {
-    stopPendingJoinCountdown();
     document.body.classList.remove("connected");
     hidePlayerIdentity();
     const username = document.getElementById("username");
@@ -167,14 +125,6 @@ client.registerEvent(Event.CLIENT_DISCONNECTED, (status) => {
     const buildAlert = DISCONNECT_ALERTS[status?.disconnectType];
     if (buildAlert) {
         showAlertOverlay(buildAlert(status?.disconnectDetail));
-    }
-}, true);
-
-client.registerEvent(Event.MESSAGE, (data) => {
-    if (data.type === "json" && (data.packetType === "error" || data.fatalAuthError === true)) {
-        const prefix = data.packetType || "Info";
-        const detail = data.msg || SvgLang.string("alertUnparseable");
-        showAlertOverlay(`${prefix}: ${detail}`);
     }
 }, true);
 

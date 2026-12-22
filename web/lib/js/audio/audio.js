@@ -49,6 +49,8 @@ export class SvgAudio {
             canSelectOutput: false,
             degradedReason: ""
         };
+        /** Playback sink used when AudioContext.setSinkId is unavailable. */
+        this.audioElement = null;
     }
 
     getAudioContextCtor() {
@@ -85,8 +87,8 @@ export class SvgAudio {
             && typeof navigator.mediaDevices.getUserMedia === "function"
             && typeof navigator.mediaDevices.enumerateDevices === "function");
 
-        window.audioElement = document.createElement("audio");
-        this.audioRuntime.canSelectOutput = !!window.audioElement?.setSinkId;
+        this.audioElement = document.createElement("audio");
+        this.audioRuntime.canSelectOutput = !!this.audioElement?.setSinkId;
 
         if (!AudioContextCtor) {
             this.audioRuntime.degradedReason = "AudioContext is unavailable in this browser.";
@@ -437,9 +439,9 @@ export class SvgAudio {
             Logger.log("AudioContext does not support setSinkId, falling back to audio element");
         }
 
-        if (window.audioElement?.setSinkId) {
+        if (this.audioElement?.setSinkId) {
             try {
-                await window.audioElement.setSinkId(deviceId);
+                await this.audioElement.setSinkId(deviceId);
                 Logger.log(`AudioElement output set to device ${deviceId}`);
                 return true;
             } catch {

@@ -84,14 +84,30 @@ node {
     nodeProjectDir = file("${rootDir}/web")
 }
 
+def currentGitCommit() {
+    try {
+        return providers.exec {
+            commandLine("git", "rev-parse", "--short", "HEAD")
+        }.standardOutput.asText.get().trim()
+    } catch (Exception ignored) {
+        return "unknown"
+    }
+}
+
 tasks.register("bundleWebLib", NpmTask) {
     group = "build"
     description = "esbuild web/lib/js/client.js → build/web-bundle/svg.js (+ map)"
     dependsOn(tasks.named("npmInstall"))
     args = ["run", "build:lib"]
+    def gitCommit = currentGitCommit()
+    environment.put("SVG_PROJECT_VERSION", project.version.toString())
+    environment.put("SVG_BUILD_ID", gitCommit)
     inputs.dir(layout.projectDirectory.dir("web/lib"))
     inputs.file(layout.projectDirectory.file("web/package.json"))
+    inputs.file(layout.projectDirectory.file("web/bundle-lib.mjs"))
     inputs.files(fileTree(dir: "web", include: "package-lock.json"))
+    inputs.property("gitCommit", gitCommit)
+    inputs.property("projectVersion", project.version.toString())
     outputs.file(layout.buildDirectory.file("web-bundle/svg.js"))
     outputs.file(layout.buildDirectory.file("web-bundle/svg.js.map"))
 }

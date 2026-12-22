@@ -36,7 +36,9 @@
  * @property {boolean} [currentHasPassword]
  *
  * @typedef {object} LeaveVcPayload
- * @property {number} [code] Internal close code; prefer CLIENT_DISCONNECTED.disconnectType in UI.
+ * @property {DisconnectType} [disconnectType] Classified close reason (no websocket codes).
+ *
+ * @typedef {boolean} DeafenStatePayload True when receive audio is deafened.
  *
  * @typedef {object} SpeakingChangePayload
  * @property {string} [uuid]
@@ -101,5 +103,8 @@ export const Event = Object.freeze({
     AUDIO_STATE_CHANGED: "AUDIO_STATE_CHANGED",
 
     /** Transmit mode changed. Payload: {@link TransmitModePayload} */
-    TRANSMIT_MODE_CHANGED: "TRANSMIT_MODE_CHANGED"
+    TRANSMIT_MODE_CHANGED: "TRANSMIT_MODE_CHANGED",
+
+    /** Receive deafen on/off. Payload: {@link DeafenStatePayload} */
+    DEAFEN_STATE_CHANGED: "DEAFEN_STATE_CHANGED"
 });

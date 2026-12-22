@@ -29,7 +29,7 @@ function walkFiles(dir, pred) {
 
 const defJs = walkFiles(defRoot, (n) => n.endsWith(".js") || n.endsWith(".mjs") || n.endsWith(".html"));
 const libLeak = /from\s+["'][^"']*lib\/js[^"']*["']|import\s*\(\s*["'][^"']*lib\/js/;
-const bannedUi = /\b(STATUS_CHANGE|CLIENT_DISCONNECT|DisconnectPolicy|toggleMute|pttOn|pttOff|setMicIndicator|preferredMic)\b/;
+const bannedUi = /\b(STATUS_CHANGE|CLIENT_DISCONNECT|DisconnectPolicy|toggleMute|pttOn|pttOff|setMicIndicator|preferredMic|packetType|fatalAuthError)\b/;
 for (const file of defJs) {
     const text = readFileSync(file, "utf8");
     assert.equal(
@@ -48,12 +48,18 @@ for (const file of defJs) {
 
 const libJs = walkFiles(libJsRoot, (n) => n.endsWith(".js") || n.endsWith(".mjs"));
 const defLeak = /from\s+["'][^"']*def\/|import\s*\(\s*["'][^"']*def\//;
+const bannedLib = /window\.audioElement|window\.PROJECT_VERSION|window\.BUILD_ID|images\/v2\/|GAMEPAD_BUTTON_NAMES/;
 for (const file of libJs) {
     const text = readFileSync(file, "utf8");
     assert.equal(
         defLeak.test(text),
         false,
         `lib must not import def: ${relative(root, file)}`
+    );
+    assert.equal(
+        bannedLib.test(text),
+        false,
+        `lib must not depend on default-UI assets or page globals: ${relative(root, file)}`
     );
 }
 

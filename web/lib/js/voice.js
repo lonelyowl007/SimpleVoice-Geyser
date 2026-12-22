@@ -64,7 +64,8 @@ export class VoiceController {
      *   log: (message: string, extra?: *) => void,
      *   vadEnergyEvent: string,
      *   audioStateEvent: string,
-     *   transmitModeEvent: string
+     *   transmitModeEvent: string,
+     *   deafenStateEvent: string
      * }} deps
      */
     constructor(deps) {
@@ -75,6 +76,7 @@ export class VoiceController {
         this.#vadEnergyEvent = deps.vadEnergyEvent;
         this.#audioStateEvent = deps.audioStateEvent;
         this.#transmitModeEvent = deps.transmitModeEvent;
+        this.#deafenStateEvent = deps.deafenStateEvent;
 
         /** @type {TransmitMode} */
         this.#transmitMode = VoiceController.VAD;
@@ -95,6 +97,7 @@ export class VoiceController {
     #vadEnergyEvent;
     #audioStateEvent;
     #transmitModeEvent;
+    #deafenStateEvent;
     #transmitMode;
     #pttActive;
     #gainAuto;
@@ -263,6 +266,10 @@ export class VoiceController {
 
     #emitMode() {
         this.#emit(this.#transmitModeEvent, this.#transmitMode);
+    }
+
+    #emitDeafenState() {
+        this.#emit(this.#deafenStateEvent, this.isDeafened());
     }
 
     /**
@@ -493,7 +500,9 @@ export class VoiceController {
     }
 
     toggleDeafen() {
-        return ReceiveVolumes.toggleDeafen();
+        const deafened = ReceiveVolumes.toggleDeafen();
+        this.#emitDeafenState();
+        return deafened;
     }
 
     setOther(percent, muted, opts) {

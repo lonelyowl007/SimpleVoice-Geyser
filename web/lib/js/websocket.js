@@ -6,6 +6,7 @@ import {
 } from "./audio/AudioByteDecompiler.js";
 import {applyUserGain, noteHeard, setRoster} from "./audio/receive-volumes.js";
 import {Logger} from "./utils/logger.js";
+import {BUILD_ID, PROJECT_VERSION} from "./build-info.js";
 import {
     isBackendTransferStatus,
     isMicFrameFresh,
@@ -199,6 +200,7 @@ export class SvgWebSocket {
         this.waitingForMinecraft = false;
         this.joinTimeoutSeconds = 60;
         this.fatalAuthError = false;
+        this.lastDisconnectDetail = "";
         this.rxBinaryFrames = 0;
         this.rxBinaryBytes = 0;
         this.rxStereoFrames = 0;
@@ -254,7 +256,7 @@ export class SvgWebSocket {
             if (this.ws !== socket) return;
             Logger.log("WebSocket open; joining...");
             this.reconnectAttempts = 0;
-            // UI "connected" waits for STATUS "Connected as ..." (pending Minecraft join possible).
+            // UI "connected" waits for CLIENT_CONNECTED (pending Minecraft join possible).
         };
 
         this.ws.onmessage = async (event) => {
@@ -345,6 +347,7 @@ export class SvgWebSocket {
                     }
 
                     if (packetType === "error") {
+                        this.lastDisconnectDetail = String(data.message || "");
                         const isFatalError = msg.includes("bedrock player to join") ||
                             msg.includes("use /svg pswd") ||
                             msg.includes("access denied:") ||
@@ -492,8 +495,8 @@ export class SvgWebSocket {
                     ...secret,
                     clientType: {
                         type: "Web",
-                        serverVersion: window.PROJECT_VERSION || "unknown",
-                        serverBuild: window.BUILD_ID || "unknown"
+                        serverVersion: PROJECT_VERSION,
+                        serverBuild: BUILD_ID
                     }
                 })
             });
@@ -529,6 +532,7 @@ export class SvgWebSocket {
             }
             this.fatalAuthError = true;
             this.stopReconnection();
+            this.lastDisconnectDetail = String(data.message || "");
             this.#runEventListeners("statusChange", {
                 connected: false,
                 waitingForMinecraft: false,
@@ -695,8 +699,8 @@ export class SvgWebSocket {
         if (this.ws !== socket || socket.readyState !== WebSocket.OPEN) return;
         this.lastCapabilities = {
             type: "capabilities",
-            serverVersion: window.PROJECT_VERSION || "unknown",
-            serverBuild: window.BUILD_ID || "unknown",
+            serverVersion: PROJECT_VERSION,
+            serverBuild: BUILD_ID,
             audio
         };
         socket.send(JSON.stringify(this.lastCapabilities));

@@ -52,6 +52,10 @@ export class SvgUI {
         this._audioOn = true;
         this._pttChrome = false;
         this._micIndicator = null;
+        /** Chrome flags from CLIENT_* — not session queries. */
+        this._joined = false;
+        this._waitingForMinecraft = false;
+        this._pendingJoinCountdownTimer = null;
     }
 
     setSelectUnavailable(select, label) {
@@ -263,10 +267,38 @@ export class SvgUI {
         }
     }
 
+    #stopPendingJoinCountdown() {
+        if (this._pendingJoinCountdownTimer !== null) {
+            clearInterval(this._pendingJoinCountdownTimer);
+            this._pendingJoinCountdownTimer = null;
+        }
+        document.body.classList.remove("pending-minecraft-join");
+    }
+
+    #startPendingJoinCountdown(joinTimeoutSeconds) {
+        this.#stopPendingJoinCountdown();
+        document.body.classList.add("pending-minecraft-join");
+        const pendingJoinSecondsEl = document.getElementById("pendingJoinSeconds");
+        let remaining = Number.isFinite(joinTimeoutSeconds)
+            ? Math.max(1, Math.floor(joinTimeoutSeconds))
+            : (SvgLang.webBranding.joinTimeoutSeconds || 60);
+        if (pendingJoinSecondsEl) {
+            pendingJoinSecondsEl.textContent = String(remaining);
+        }
+        this._pendingJoinCountdownTimer = setInterval(() => {
+            remaining -= 1;
+            if (pendingJoinSecondsEl) {
+                pendingJoinSecondsEl.textContent = String(Math.max(0, remaining));
+            }
+            if (remaining <= 0) {
+                this.#stopPendingJoinCountdown();
+            }
+        }, 1000);
+    }
+
     #leaveVoice() {
-        // Cancel pending wait or leave a full session (open socket and/or waiting flag).
-        if (!this.client.isJoined()
-                && !this.client.isWaitingForMinecraft()) {
+        // Cancel pending wait or leave a full session. Handshake-only connect is not cancelable.
+        if (!this._joined && !this._waitingForMinecraft) {
             return;
         }
         // disconnect() stops the mic; UI cleanup listens to CLIENT_DISCONNECTED.
@@ -274,6 +306,9 @@ export class SvgUI {
     }
 
     #onClientDisconnectUi() {
+        this._joined = false;
+        this._waitingForMinecraft = false;
+        this.#stopPendingJoinCountdown();
         this.pttController?.reset();
         this.screenRouter?.reset();
         this.groupsUI?.reset();
@@ -479,7 +514,9 @@ export class SvgUI {
             if (!status?.waitingForMinecraft) {
                 return;
             }
-            document.body.classList.add("pending-minecraft-join");
+            this._joined = false;
+            this._waitingForMinecraft = true;
+            this.#startPendingJoinCountdown(status.joinTimeoutSeconds);
             document.body.classList.remove("connected");
             SvgLang.setElement(statusEl, "joinWaitMinecraft");
             statusEl.classList.remove("connected");
@@ -488,7 +525,9 @@ export class SvgUI {
         }, true);
 
         this.client.registerEvent(SvgEvent.CLIENT_CONNECTED, (status) => {
-            document.body.classList.remove("pending-minecraft-join");
+            this._joined = true;
+            this._waitingForMinecraft = false;
+            this.#stopPendingJoinCountdown();
             this.screenRouter?.reset();
 
             statusEl.classList.remove("disconnected");
@@ -509,7 +548,7 @@ export class SvgUI {
 
                 // Only cancel when fully joined or actively waiting — an open WS alone
                 // (handshake in flight) must not swallow the first Join click.
-                if (this.client.shouldCancelJoinAction()) {
+                if (this._joined || this._waitingForMinecraft) {
                     this.#leaveVoice();
                     return;
                 }
@@ -538,9 +577,11 @@ export class SvgUI {
                         : (SvgLang.string("muteSpeakerMuteLabel") || "Mute speaker")
                 );
             };
-            syncDeafenUi(this.client.voice.isDeafened());
+            this.client.registerEvent(SvgEvent.DEAFEN_STATE_CHANGED, (deafened) => {
+                syncDeafenUi(!!deafened);
+            }, true);
             muteSpeakerBtn.addEventListener("click", () => {
-                syncDeafenUi(this.client.voice.toggleDeafen());
+                this.client.voice.toggleDeafen();
             });
         }
 
@@ -568,7 +609,7 @@ export class SvgUI {
         setPopoutHandoffProvider(() => this.client.preparePopoutHandoff());
 
         // Pop-out child: lib reports a pending handoff; connect() consumes the ticket.
-        if (this.client.hasPendingHandoff() && !this.client.isJoined()) {
+        if (this.client.hasPendingHandoff()) {
             passwordInput.value = "";
             formEl.dispatchEvent(new Event("submit", {bubbles: true, cancelable: true}));
         }
@@ -605,7 +646,7 @@ export class SvgUI {
     }
 
     /**
-     * Wire sensitivity / mic-gain (dB) / master receive sliders, energy meter, and localStorage.
+     * Wire sensitivity / mic-gain (dB) / master receive sliders and the energy meter.
      * @param {{
      *   vadEnergyBar: HTMLElement,
      *   vadMarker: HTMLElement,

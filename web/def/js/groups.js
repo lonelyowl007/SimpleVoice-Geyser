@@ -455,9 +455,8 @@ export class GroupsUI {
         avatar.alt = "";
         avatar.width = 32;
         avatar.height = 32;
-        avatar.src = member.uuid
-            ? this.client.mcHeadsUrl(member.uuid, "avatar", 32)
-            : DEFAULT_AVATAR;
+        avatar.src = (member.uuid && this.client.mcHeadsUrl(member.uuid, "avatar", 32))
+            || DEFAULT_AVATAR;
         avatar.onerror = () => {
             avatar.onerror = null;
             avatar.src = DEFAULT_AVATAR;

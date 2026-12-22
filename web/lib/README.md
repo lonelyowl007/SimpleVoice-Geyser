@@ -6,15 +6,19 @@ Gradle task `bundleWebAssets` (root) compiles this tree with **esbuild** into a 
 
 The default UI shipped with the plugin lives in [`../def`](../def) and loads `svg.js` relatively (so `server.context-path` / reverse-proxy under `/svg` work).
 
+Login and capability packets send the version and build id baked into `svg.js`. Custom UIs do not need `window.PROJECT_VERSION` or `window.BUILD_ID`.
+
 ## Minimal custom UI
 
 ```html
 <script src="svg.js"></script>
 <script type="module">
   const client = new SvgClient();
-  client.registerEvent(client.Event.LEAVE_VC, () => console.log("left voice"));
+  client.registerEvent(client.Event.CLIENT_DISCONNECTED, (status) => {
+    console.log("disconnected", status.disconnectType, status.disconnectDetail);
+  });
   client.registerEvent(client.Event.CLIENT_CONNECTED, (status) => console.log("joined", status));
-  await client.load();
+  await client.load(location);
   await client.start();
   await client.connect({ username, password }, location);
   // Transmit: client.voice.setTransmitMode(client.voice.PTT|VAD), audioOn/audioOff/toggleAudio, setGain, …

@@ -14,6 +14,7 @@ assert.equal(Event.CLIENT_CONNECTED, "CLIENT_CONNECTED");
 assert.equal(Event.CLIENT_DISCONNECTED, "CLIENT_DISCONNECTED");
 assert.equal(Event.AUDIO_STATE_CHANGED, "AUDIO_STATE_CHANGED");
 assert.equal(Event.TRANSMIT_MODE_CHANGED, "TRANSMIT_MODE_CHANGED");
+assert.equal(Event.DEAFEN_STATE_CHANGED, "DEAFEN_STATE_CHANGED");
 assert.equal(Event.On_VAD_ENERGY_CHANGE, "On_VAD_ENERGY_CHANGE");
 assert.equal(Event.LOG, "LOG");
 
@@ -35,6 +36,10 @@ assert.equal(typeof client.voice.setMic, "function");
 assert.equal(typeof client.hasPendingHandoff, "function");
 assert.equal(typeof client.getSavedLogin, "function");
 assert.equal(typeof client.mcHeadsUrl, "function");
+assert.equal(client.mcHeadsUrl("", "avatar", 32), "");
+assert.equal(typeof client.getGamepadFamily, "function");
+assert.equal(client.getGamepadFamily("Xbox Controller"), "xbox");
+assert.equal(typeof client.getGamepadButtonName, "undefined");
 assert.equal(typeof client.setMicIndicator, "undefined");
 assert.equal(typeof client.startMic, "undefined");
 

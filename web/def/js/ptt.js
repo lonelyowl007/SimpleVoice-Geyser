@@ -1,5 +1,6 @@
 import {SvgLang} from "./utils/lang.js";
 import {appendUiChat} from "./utils/chat-logger.js";
+import {gamepadButtonLabel} from "./gamepad-labels.js";
 
 /**
  * @import {PttElements} from "./utils/internal-types.js"
@@ -404,10 +405,10 @@ export class PttController {
 
         if (binding.type === "gamepad") {
             const connectedGamepad = this.client?.getConnectedGamepad?.();
-            const buttonName = this.client?.getGamepadButtonName?.(
-                binding.buttonIndex,
+            const family = this.client?.getGamepadFamily?.(
                 connectedGamepad ? connectedGamepad.id : ""
-            ) || String(binding.buttonIndex);
+            ) || "generic";
+            const buttonName = gamepadButtonLabel(binding.buttonIndex, family);
             return SvgLang.string("pttBoundTo").replace("{binding}", `Controller ${buttonName}`);
         }
 

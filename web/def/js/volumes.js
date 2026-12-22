@@ -107,7 +107,7 @@ export class AdjustVolumesUI {
         avatar.width = AVATAR_SIZE;
         avatar.height = AVATAR_SIZE;
         if (row.kind === "player" && row.uuid) {
-            avatar.src = this.client.mcHeadsUrl(row.uuid, "avatar", AVATAR_SIZE);
+            avatar.src = this.client.mcHeadsUrl(row.uuid, "avatar", AVATAR_SIZE) || DEFAULT_AVATAR;
             avatar.onerror = () => {
                 avatar.onerror = null;
                 avatar.src = DEFAULT_AVATAR;

@@ -165,6 +165,8 @@ test("automatic reconnect waits for capabilities acknowledgement before resuming
             assert.ok(login.url.endsWith("/auth"));
             assert.equal(JSON.parse(login.init.body).username, "test-player");
             assert.equal(JSON.parse(login.init.body).clientType.type, "Web");
+            assert.equal(JSON.parse(login.init.body).clientType.serverVersion, "unknown");
+            assert.equal(JSON.parse(login.init.body).clientType.serverBuild, "unknown");
 });
 
 test("a rejected login is fatal, shows the server message and never opens a socket", async t => {

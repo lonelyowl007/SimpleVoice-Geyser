@@ -54,7 +54,7 @@ function setSkinImage(img, url) {
         img.onerror = null;
         img.src = SKIN_FALLBACK;
     };
-    img.src = url;
+    img.src = url || SKIN_FALLBACK;
 }
 
 function els() {

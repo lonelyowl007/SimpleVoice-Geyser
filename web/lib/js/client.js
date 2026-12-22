@@ -71,7 +71,8 @@ export class SvgClient {
             }),
             vadEnergyEvent: Event.On_VAD_ENERGY_CHANGE,
             audioStateEvent: Event.AUDIO_STATE_CHANGED,
-            transmitModeEvent: Event.TRANSMIT_MODE_CHANGED
+            transmitModeEvent: Event.TRANSMIT_MODE_CHANGED,
+            deafenStateEvent: Event.DEAFEN_STATE_CHANGED
         });
 
         Logger.setSink((message, html) => {
@@ -144,6 +145,7 @@ export class SvgClient {
         this.#wireBuiltinEvents();
         this.#emitHost(Event.TRANSMIT_MODE_CHANGED, this.voice.getTransmitMode());
         this.#emitHost(Event.AUDIO_STATE_CHANGED, this.voice.isAudioOn());
+        this.#emitHost(Event.DEAFEN_STATE_CHANGED, this.voice.isDeafened());
     }
 
     /**
@@ -196,6 +198,12 @@ export class SvgClient {
             } catch (e) {
                 console.error(`SvgClient event ${eventName} handler failed`, e);
             }
+        } else if (eventName === Event.DEAFEN_STATE_CHANGED) {
+            try {
+                handler(this.voice.isDeafened());
+            } catch (e) {
+                console.error(`SvgClient event ${eventName} handler failed`, e);
+            }
         }
     }
 
@@ -222,6 +230,9 @@ export class SvgClient {
     async connect(data = {}, location) {
         if (!this.webSocketController) {
             console.warn("SvgClient.connect: call start() first");
+            return;
+        }
+        if (this.#sessionLive) {
             return;
         }
 
@@ -271,9 +282,14 @@ export class SvgClient {
         this.#joined = false;
         this.stopMic();
         const disconnectType = classifyDisconnect(status?.code, status?.reason);
+        const serverDetail = String(this.webSocketController?.lastDisconnectDetail || "").trim();
+        const disconnectDetail = serverDetail || String(status?.reason || "");
+        if (this.webSocketController) {
+            this.webSocketController.lastDisconnectDetail = "";
+        }
         this.#emitHost(Event.CLIENT_DISCONNECTED, {
             disconnectType,
-            disconnectDetail: String(status?.reason || "")
+            disconnectDetail
         });
     }
 
@@ -379,8 +395,8 @@ export class SvgClient {
         return Gamepad.getConnectedGamepad();
     }
 
-    getGamepadButtonName(index, id) {
-        return Gamepad.getGamepadButtonName(index, id);
+    getGamepadFamily(id) {
+        return Gamepad.detectGamepadFamily(id);
     }
 
     #onConnectStatus(status) {
@@ -419,7 +435,9 @@ export class SvgClient {
                 || status?.code === 4003
                 || status?.code === 1000
                 || status?.code === 1001) {
-                this.#emitHost(Event.LEAVE_VC, status);
+                this.#emitHost(Event.LEAVE_VC, {
+                    disconnectType: classifyDisconnect(status?.code, status?.reason)
+                });
             }
         }, true);
 
