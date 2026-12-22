@@ -1,30 +1,36 @@
 /**
  * DOM-free log sink for the protocol library.
- * Default UI installs its own handler (chat panel) after {@link SvgClient#start}.
+ * {@link SvgClient} forwards lines on {@code Event.LOG}; default UI listens there.
  */
-export class Logger {
 
-    static handler = console.log;
+/** @type {((msg: string, html?: string|null) => void)|null} */
+let sink = null;
 
+export const Logger = {
     /**
-     * @param {(msg: string, html?: string|null) => void} handler
+     * Optional host callback (SvgClient wires this to Event.LOG).
+     * @param {((msg: string, html?: string|null) => void)|null} handler
      */
-    static setHandler(handler) {
-        Logger.handler = handler;
-    }
+    setSink(handler) {
+        sink = typeof handler === "function" ? handler : null;
+    },
 
     /**
      * @param {string} msg
      * @param {string} [html]
      */
-    static log(msg, html) {
-        Logger.handler(msg, html);
-    }
+    log(msg, html) {
+        if (sink) {
+            sink(msg, html ?? null);
+            return;
+        }
+        console.log(msg, html ?? "");
+    },
 
     /**
      * @param {string} msg
      */
-    static debug(msg) {
+    debug(msg) {
         console.log(`[DEBUG]: ` + msg);
     }
-}
+};

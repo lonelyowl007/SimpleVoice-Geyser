@@ -1,6 +1,16 @@
-import {Logger} from "../svg-api.js";
-
 const TIMESTAMPS_KEY = "svg.chat.showTimestamps";
+
+/** @type {ChatLogger|null} */
+let activeChat = null;
+
+/**
+ * Append a default-UI chat line (PTT / settings notes). Timestamps stay local.
+ * @param {string} msg
+ * @param {string} [html]
+ */
+export function appendUiChat(msg, html) {
+    activeChat?.handleMessage(msg, html);
+}
 
 /**
  * Default-UI chat panel wired to {@link SvgClient#sendChat}.
@@ -14,7 +24,7 @@ export class ChatLogger {
      *   sendBtn: HTMLButtonElement,
      *   timestampsToggle?: HTMLInputElement|null
      * }} options
-     * @param {{ sendChat: (msg: string) => void }} client
+     * @param {{ sendChat: (msg: string) => void, registerEvent: Function, Event: object }} client
      */
     constructor(options, client) {
         this.options = options;
@@ -23,10 +33,18 @@ export class ChatLogger {
     }
 
     init() {
-        Logger.setHandler(this.handleMessage.bind(this));
+        activeChat = this;
 
         this.options.logEl.replaceChildren();
         this.#applyTimestampsClass();
+
+        this.client.registerEvent(this.client.Event.LOG, (entry) => {
+            const message = entry?.message || "";
+            const html = entry?.html || null;
+            if (message || html) {
+                this.handleMessage(message, html);
+            }
+        }, true);
 
         const toggle = this.options.timestampsToggle;
         if (toggle) {
@@ -44,7 +62,7 @@ export class ChatLogger {
                 return;
             }
             this.client.sendChat(msg);
-            Logger.log("[You] " + msg);
+            this.handleMessage("[You] " + msg);
             this.options.inputEl.value = "";
         });
     }

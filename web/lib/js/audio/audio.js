@@ -31,7 +31,6 @@ export class SvgAudio {
         this.micGeneration = 0;
         this.muted = false;
         this.micActiveUntil = 0;
-        this.micIndicator = null;
         this.micTransmissionEnabled = false;
         this.isPttActive = () => true;
         this.getTransmitMode = () => "voice";
@@ -140,10 +139,6 @@ export class SvgAudio {
         }
 
         return { ...this.audioRuntime };
-    }
-
-    setMicIndicator(el) {
-        this.micIndicator = el;
     }
 
     onMicData(handler) {
@@ -292,16 +287,8 @@ export class SvgAudio {
             }
         }
 
-        if (this.micIndicator) {
-            if (mode === "ptt") {
-                // PTT: presses own transmission; mute is ignored in this mode.
-                this.micIndicator.classList.toggle("active", pttActive);
-            } else {
-                if (speech && !this.muted) {
-                    this.micActiveUntil = now + SvgAudio.MIC_HOLD_MS;
-                }
-                this.micIndicator.classList.toggle("active", now < this.micActiveUntil);
-            }
+        if (mode !== "ptt" && speech && !this.muted) {
+            this.micActiveUntil = now + SvgAudio.MIC_HOLD_MS;
         }
 
         if (this.micTransmissionEnabled && this.shouldSendPacket(mode, speech, pttActive)) {
@@ -340,19 +327,15 @@ export class SvgAudio {
             this.microphoneStream.getTracks().forEach(t => t.stop());
             this.microphoneStream = null;
         }
+    }
 
-        if (this.micIndicator) {
-            this.micIndicator.classList.remove("active");
-        }
+    async switchMic(deviceId) {
+        this.stopMic();
+        await this.startMic(deviceId);
     }
 
     toggleMute() {
         this.muted = !this.muted;
-
-        if (this.muted && this.micIndicator) {
-            this.micIndicator.classList.remove("active");
-        }
-
         return this.muted;
     }
 

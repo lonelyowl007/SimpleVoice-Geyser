@@ -10,6 +10,8 @@ const VAD_SLIDER_KEY = "svgVadSensitivity";
 const GAIN_DB_KEY = "svgMicGainDb";
 const GAIN_SLIDER_KEY_LEGACY = "svgMicGainPercent";
 const GAIN_AUTO_KEY = "svgMicGainAuto";
+const PREFERRED_MIC_KEY = "preferredMic";
+const PREFERRED_SPEAKER_KEY = "preferredSpeaker";
 const GAIN_MAX_DB = 24;
 
 /** @typedef {"ptt"|"voice"} TransmitMode */
@@ -57,14 +59,22 @@ export class VoiceController {
     /**
      * @param {{
      *   getAudio: () => import("./audio/audio.js").SvgAudio|null,
+     *   isJoined: () => boolean,
      *   emit: (name: string, payload?: *) => void,
-     *   vadEnergyEvent: string
+     *   log: (message: string, extra?: *) => void,
+     *   vadEnergyEvent: string,
+     *   audioStateEvent: string,
+     *   transmitModeEvent: string
      * }} deps
      */
     constructor(deps) {
         this.#getAudio = deps.getAudio;
+        this.#isJoined = deps.isJoined;
         this.#emit = deps.emit;
+        this.#log = deps.log;
         this.#vadEnergyEvent = deps.vadEnergyEvent;
+        this.#audioStateEvent = deps.audioStateEvent;
+        this.#transmitModeEvent = deps.transmitModeEvent;
 
         /** @type {TransmitMode} */
         this.#transmitMode = VoiceController.VAD;
@@ -73,17 +83,27 @@ export class VoiceController {
         this.#gainDb = 0;
         this.#vadSensitivity = 50;
         this.#wiredEnergy = false;
+        this.#preferredMic = "";
+        this.#preferredSpeaker = "";
+        this.#lastAudioOn = null;
     }
 
     #getAudio;
+    #isJoined;
     #emit;
+    #log;
     #vadEnergyEvent;
+    #audioStateEvent;
+    #transmitModeEvent;
     #transmitMode;
     #pttActive;
     #gainAuto;
     #gainDb;
     #vadSensitivity;
     #wiredEnergy;
+    #preferredMic;
+    #preferredSpeaker;
+    #lastAudioOn;
 
     /** @returns {typeof VoiceController.PTT} */
     get PTT() {
@@ -96,7 +116,7 @@ export class VoiceController {
     }
 
     /**
-     * Apply persisted transmit / VAD / gain prefs and wire audio providers.
+     * Apply persisted transmit / VAD / gain / device prefs and wire audio providers.
      */
     loadFromStorage() {
         try {
@@ -124,10 +144,23 @@ export class VoiceController {
         }
         this.#gainDb = loadSavedGainDb();
 
+        try {
+            this.#preferredMic = localStorage.getItem(PREFERRED_MIC_KEY) || "";
+        } catch {
+            this.#preferredMic = "";
+        }
+        try {
+            this.#preferredSpeaker = localStorage.getItem(PREFERRED_SPEAKER_KEY) || "";
+        } catch {
+            this.#preferredSpeaker = "";
+        }
+
         this.#applyTransmitProviders();
         this.#applyVad();
         this.#applyGain();
         this.#wireEnergy();
+        this.#emitMode();
+        this.#emitAudioState(true);
     }
 
     /** Wire mic transmit providers (safe to call after audio init). */
@@ -196,18 +229,61 @@ export class VoiceController {
         }
     }
 
+    #persistDevice(key, value) {
+        try {
+            if (value) {
+                localStorage.setItem(key, value);
+            } else {
+                localStorage.removeItem(key);
+            }
+        } catch {
+            // ignore
+        }
+    }
+
+    /** @returns {boolean} */
+    #computeAudioOn() {
+        if (this.#transmitMode === VoiceController.PTT) {
+            return this.#pttActive;
+        }
+        return !this.#getAudio()?.muted;
+    }
+
+    /**
+     * @param {boolean} [force]
+     */
+    #emitAudioState(force = false) {
+        const on = this.#computeAudioOn();
+        if (!force && this.#lastAudioOn === on) {
+            return;
+        }
+        this.#lastAudioOn = on;
+        this.#emit(this.#audioStateEvent, on);
+    }
+
+    #emitMode() {
+        this.#emit(this.#transmitModeEvent, this.#transmitMode);
+    }
+
     /**
      * @param {TransmitMode|string} mode {@link VoiceController.PTT} or {@link VoiceController.VAD}
      */
     setTransmitMode(mode) {
-        this.#transmitMode = mode === VoiceController.PTT
+        const next = mode === VoiceController.PTT
             ? VoiceController.PTT
             : VoiceController.VAD;
+        if (next === this.#transmitMode) {
+            this.#emitMode();
+            return;
+        }
+        this.#transmitMode = next;
         this.#persistTransmitMode();
         if (this.#transmitMode !== VoiceController.PTT) {
             this.#pttActive = false;
         }
         this.#applyTransmitProviders();
+        this.#emitMode();
+        this.#emitAudioState();
     }
 
     /** @returns {TransmitMode} */
@@ -215,25 +291,51 @@ export class VoiceController {
         return this.#transmitMode;
     }
 
-    /** @returns {boolean} */
-    isPttMode() {
-        return this.#transmitMode === VoiceController.PTT;
-    }
-
-    pttOn() {
+    /**
+     * Turn transmit audio on.
+     * PTT: hold. VAD: hold is ignored (use {@link toggleAudio}).
+     */
+    audioOn() {
         if (this.#transmitMode !== VoiceController.PTT) {
             return;
         }
         this.#pttActive = true;
+        this.#emitAudioState();
     }
 
-    pttOff() {
+    /**
+     * Turn transmit audio off.
+     * PTT: release. VAD: release is ignored (use {@link toggleAudio}).
+     */
+    audioOff() {
+        if (this.#transmitMode === VoiceController.PTT) {
+            this.#pttActive = false;
+            this.#emitAudioState();
+            return;
+        }
         this.#pttActive = false;
     }
 
+    /**
+     * Mute-button click. Applies in VAD; ignored in PTT.
+     * @returns {boolean} {@code true} if audio is now on
+     */
+    toggleAudio() {
+        if (this.#transmitMode === VoiceController.PTT) {
+            return this.#computeAudioOn();
+        }
+        const audio = this.#getAudio();
+        if (!audio) {
+            return true;
+        }
+        audio.toggleMute();
+        this.#emitAudioState();
+        return this.#computeAudioOn();
+    }
+
     /** @returns {boolean} */
-    isPttActive() {
-        return this.#transmitMode === VoiceController.PTT && this.#pttActive;
+    isAudioOn() {
+        return this.#computeAudioOn();
     }
 
     /**
@@ -265,24 +367,6 @@ export class VoiceController {
     }
 
     /**
-     * Toggle mic mute. In PTT mode mute is ignored for transmission (presses win).
-     * @returns {boolean} {@code true} if now unmuted, {@code false} if muted
-     */
-    toggleMute() {
-        const audio = this.#getAudio();
-        if (!audio) {
-            return true;
-        }
-        const muted = audio.toggleMute();
-        return !muted;
-    }
-
-    /** @returns {boolean} */
-    isMuted() {
-        return !!this.#getAudio()?.muted;
-    }
-
-    /**
      * @param {number} sensitivity 1…100 (1 = most sensitive)
      */
     setVadSensitivity(sensitivity) {
@@ -302,6 +386,96 @@ export class VoiceController {
      */
     getVadStartThreshold() {
         return sensitivityToThresholds(this.#vadSensitivity).start;
+    }
+
+    /** @returns {string} */
+    getPreferredMic() {
+        return this.#preferredMic;
+    }
+
+    /** @returns {string} */
+    getPreferredSpeaker() {
+        return this.#preferredSpeaker;
+    }
+
+    /**
+     * Select the microphone. Persists the choice and switches if already joined.
+     * @param {string} deviceId
+     * @returns {Promise<{ok: boolean, reason?: string}>}
+     */
+    async setMic(deviceId) {
+        const id = String(deviceId || "");
+        this.#preferredMic = id;
+        this.#persistDevice(PREFERRED_MIC_KEY, id);
+        if (!this.#isJoined()) {
+            return {ok: true, reason: "saved"};
+        }
+        return this.#switchOrStartMic(id);
+    }
+
+    /**
+     * Start the preferred (or default) microphone after join.
+     * @returns {Promise<{ok: boolean, reason?: string}>}
+     */
+    async startPreferredMic() {
+        return this.#switchOrStartMic(this.#preferredMic);
+    }
+
+    /**
+     * @param {string} [deviceId]
+     * @returns {Promise<{ok: boolean, reason?: string}>}
+     */
+    async #switchOrStartMic(deviceId) {
+        const audio = this.#getAudio();
+        if (!audio) {
+            return {ok: false, reason: "audio_unavailable"};
+        }
+        const runtime = audio.getAudioRuntime?.();
+        if (!runtime?.canCaptureMic) {
+            this.#log("[Audio] Mic capture unsupported in this browser/context. Joined in compatibility mode.");
+            return {ok: false, reason: "unsupported"};
+        }
+        try {
+            if (audio.micNode) {
+                await audio.switchMic(deviceId || undefined);
+            } else {
+                await audio.startMic(deviceId || undefined);
+            }
+            return {ok: true};
+        } catch (error) {
+            this.#log("Failed to start microphone. Receive/chat still available.", error);
+            return {ok: false, reason: error?.message || "start_failed"};
+        }
+    }
+
+    /**
+     * Select the speaker / output device. Persists the choice.
+     * @param {string} deviceId
+     * @returns {Promise<{ok: boolean, reason?: string}>}
+     */
+    async setSpeaker(deviceId) {
+        const id = String(deviceId || "");
+        this.#preferredSpeaker = id;
+        this.#persistDevice(PREFERRED_SPEAKER_KEY, id);
+        const audio = this.#getAudio();
+        if (!audio || !id) {
+            return {ok: true, reason: id ? "saved" : "empty"};
+        }
+        try {
+            const ok = await audio.setOutputDevice(id);
+            return ok ? {ok: true} : {ok: false, reason: "set_failed"};
+        } catch (error) {
+            this.#log("Failed to set speaker.", error);
+            return {ok: false, reason: error?.message || "set_failed"};
+        }
+    }
+
+    /** Apply the stored speaker once audio is ready. */
+    async applyPreferredSpeaker() {
+        if (!this.#preferredSpeaker) {
+            return {ok: true, reason: "none"};
+        }
+        return this.setSpeaker(this.#preferredSpeaker);
     }
 
     // --- Receive volumes (prefs live in receive-volumes module) ---

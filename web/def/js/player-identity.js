@@ -4,9 +4,11 @@
  */
 
 import { SvgLang } from "./utils/lang.js";
-import { mcHeadsUrl, resolveSkinIdentifier, SKIN_FALLBACK } from "./svg-api.js";
-
 const VIEW_KEY = "svg.ui.skinView";
+const SKIN_FALLBACK = "images/v2/mic.png";
+
+/** @type {import("./svg-api.js").SvgClient|null} */
+let identityClient = null;
 
 /** @type {string} */
 let currentName = "";
@@ -96,12 +98,12 @@ function refreshSkins() {
     const req = ++skinRequestId;
     const name = currentName;
     const uuid = currentUuid;
-    void resolveSkinIdentifier(name, uuid).then((key) => {
+    void identityClient?.resolveSkinIdentifier(name, uuid).then((key) => {
         if (req !== skinRequestId) {
             return;
         }
-        setSkinImage(head, mcHeadsUrl(key, "avatar", 48));
-        setSkinImage(bodyImg, mcHeadsUrl(key, "body", 220));
+        setSkinImage(head, identityClient.mcHeadsUrl(key, "avatar", 48));
+        setSkinImage(bodyImg, identityClient.mcHeadsUrl(key, "body", 220));
     });
 }
 
@@ -184,7 +186,8 @@ export function setPlayerIdentityUuid(uuid) {
     }
 }
 
-export function initPlayerIdentity() {
+export function initPlayerIdentity(client) {
+    identityClient = client;
     viewMode = readStoredView();
     const { chip, closeBtn } = els();
     chip?.addEventListener("click", () => {

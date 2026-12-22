@@ -13,6 +13,34 @@ import {
     MIC_OPUS_ENCODER_CONFIG
 } from "./audio/mic-format.mjs";
 
+/**
+ * Map a websocket close (and optional reason) to a UI-facing disconnect type.
+ * Does not expose policy sets to callers.
+ *
+ * @param {number} [code]
+ * @param {string} [reason]
+ * @returns {"outdated"|"fatal"|"server_shutdown"|"timeout"|"no_reconnect"|"normal"}
+ */
+export function classifyDisconnect(code, reason = "") {
+    const r = String(reason || "");
+    if (code === SvgWebSocket.DisconnectPolicy.OUTDATED || r === "update_required") {
+        return "outdated";
+    }
+    if (SvgWebSocket.DisconnectPolicy.FATAL.has(code) || r === "fatal" || r === "auth_rejected") {
+        return "fatal";
+    }
+    if (code === SvgWebSocket.DisconnectPolicy.SERVER_SHUTDOWN) {
+        return "server_shutdown";
+    }
+    if (code === SvgWebSocket.DisconnectPolicy.TIMEOUT || r === "join_wait_expired") {
+        return "timeout";
+    }
+    if (SvgWebSocket.DisconnectPolicy.NO_RECONNECT.has(code)) {
+        return "no_reconnect";
+    }
+    return "normal";
+}
+
 export class SvgWebSocket {
 
     static MAX_RECONNECT_ATTEMPTS = 5;
@@ -51,7 +79,26 @@ export class SvgWebSocket {
         this.micPendingCaptureTimes = [];
         this._rxBinaryQueue = [];
         this._rxBinaryProcessing = false;
+        /** @type {string|URL|Location|null} */
+        this.pageLocation = null;
         this.#resetState();
+    }
+
+    /**
+     * Page URL used for relative {@code /auth} and {@code /ws}.
+     * @returns {URL}
+     */
+    #pageUrl() {
+        try {
+            const loc = this.pageLocation;
+            const href = loc
+                ? String(loc.href || loc)
+                : (typeof window !== "undefined" ? window.location.href : "http://localhost/");
+            const base = typeof window !== "undefined" ? window.location.href : "http://localhost/";
+            return new URL(href, base);
+        } catch {
+            return new URL("http://localhost/");
+        }
     }
 
     /**
@@ -99,19 +146,25 @@ export class SvgWebSocket {
         return saved ? {secret: {token: saved.token}, usedSaved: true} : {secret: {}, usedSaved: false};
     }
 
-    connect(username, password, onStatusChange) {
+    connect(username, password, onStatusChange, pageLocation) {
         this.lastCredentials = { username, password };
         this.lastTicket = null;
         this.lastTicketIssuedAt = 0;
+        if (pageLocation) {
+            this.pageLocation = pageLocation;
+        }
         this.#resetState();
         this.addEventListener("statusChange", onStatusChange);
         this.#createSocket();
     }
 
-    connectWithTicket(username, ticket, onStatusChange) {
+    connectWithTicket(username, ticket, onStatusChange, pageLocation) {
         this.lastCredentials = {username, password: ""};
         this.lastTicket = null;
         this.lastTicketIssuedAt = 0;
+        if (pageLocation) {
+            this.pageLocation = pageLocation;
+        }
         this.#resetState();
         this.addEventListener("statusChange", onStatusChange);
         this.#createSocket(ticket);
@@ -175,8 +228,8 @@ export class SvgWebSocket {
             this.ws = null;
         }
 
-        const protocol = location.protocol === "https:" ? "wss:" : "ws:";
-        const pageUrl = new URL(window.location.href);
+        const pageUrl = this.#pageUrl();
+        const protocol = pageUrl.protocol === "https:" ? "wss:" : "ws:";
         if (!pageUrl.pathname.endsWith("/")) {
             const lastSegment = pageUrl.pathname.substring(pageUrl.pathname.lastIndexOf("/") + 1);
             const looksLikeFile = lastSegment.includes(".");
@@ -362,18 +415,13 @@ export class SvgWebSocket {
                     Logger.log("Outdated client. Cache-bust reload once...");
                     // Bust caches via a temporary query param; the page strips it
                     // from the address bar on load (see index.html / v2.js).
-                    const url = new URL(location.href);
+                    const url = this.#pageUrl();
                     url.searchParams.set("_svg", String(Date.now()));
                     location.replace(url.toString());
                     return;
                 }
                 sessionStorage.removeItem(reloadKey);
                 Logger.log("Outdated client after reload — server web assets are stale.");
-                alert(
-                    "Update required: the website build does not match the plugin.\n\n" +
-                    "On the server: stop, delete plugins/<SimpleVoice-Geyser>/web/, " +
-                    "install the matching jar, start, then hard-refresh (Ctrl+F5)."
-                );
                 return;
             }
 
@@ -549,6 +597,12 @@ export class SvgWebSocket {
         }
         this.audioController.setMicTransmissionEnabled(false);
         this.#destroyMicEncoder();
+        this.#runEventListeners("statusChange", {
+            connected: false,
+            waitingForMinecraft: false,
+            code: 1000,
+            reason: ""
+        });
     }
 
     sendChat(msg) {

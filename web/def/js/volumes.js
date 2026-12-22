@@ -1,11 +1,6 @@
 import {SvgLang} from "./utils/lang.js";
-import {
-    onVolumesChange,
-    mcHeadsUrl,
-    SKIN_FALLBACK
-} from "./svg-api.js";
 
-const DEFAULT_AVATAR = SKIN_FALLBACK;
+const DEFAULT_AVATAR = "images/v2/mic.png";
 const AVATAR_SIZE = 48;
 
 /**
@@ -47,14 +42,15 @@ export class AdjustVolumesUI {
             this._search = String(this.searchInput.value || "").trim().toLowerCase();
             this.render();
         });
-        this._unsub = onVolumesChange(() => this.render());
+        this._onVolumes = () => this.render();
+        this.client.registerEvent(this.client.Event.VOLUMES_CHANGE, this._onVolumes, true);
         this.render();
     }
 
     destroy() {
-        if (this._unsub) {
-            this._unsub();
-            this._unsub = null;
+        if (this._onVolumes) {
+            this.client.unregisterEvent(this.client.Event.VOLUMES_CHANGE, this._onVolumes);
+            this._onVolumes = null;
         }
     }
 
@@ -111,7 +107,7 @@ export class AdjustVolumesUI {
         avatar.width = AVATAR_SIZE;
         avatar.height = AVATAR_SIZE;
         if (row.kind === "player" && row.uuid) {
-            avatar.src = mcHeadsUrl(row.uuid, "avatar", AVATAR_SIZE);
+            avatar.src = this.client.mcHeadsUrl(row.uuid, "avatar", AVATAR_SIZE);
             avatar.onerror = () => {
                 avatar.onerror = null;
                 avatar.src = DEFAULT_AVATAR;

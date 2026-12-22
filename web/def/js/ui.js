@@ -1,7 +1,5 @@
-import {
-    Logger,
-    Event as SvgEvent
-} from "./svg-api.js";
+import {Event as SvgEvent} from "./svg-api.js";
+import {appendUiChat} from "./utils/chat-logger.js";
 import {SvgLang} from "./utils/lang.js";
 import {bindPasswordReveal} from "./utils/password-reveal.js";
 import {PttController} from "./ptt.js";
@@ -48,9 +46,12 @@ export class SvgUI {
 
         this.pttController = null;
         this.screenRouter = null;
-        this._lastVadStart = this.client.DEFAULT_VAD_START;
+        this._lastVadStart = this.client.voice.getVadStartThreshold();
         /** Smoothed energy for the VAD meter (EMA). */
         this._smoothedVadEnergy = 0;
+        this._audioOn = true;
+        this._pttChrome = false;
+        this._micIndicator = null;
     }
 
     setSelectUnavailable(select, label) {
@@ -92,7 +93,7 @@ export class SvgUI {
                 "speakerUnavailableLabel"
             );
 
-            Logger.log(`[Audio] ${fallbackReason}`);
+            appendUiChat(`[Audio] ${fallbackReason}`);
             return;
         }
 
@@ -140,8 +141,8 @@ export class SvgUI {
             speakerSelect.disabled = false;
         }
 
-        const savedMic = localStorage.getItem("preferredMic");
-        const savedSpeaker = localStorage.getItem("preferredSpeaker");
+        const savedMic = this.client.voice.getPreferredMic();
+        const savedSpeaker = this.client.voice.getPreferredSpeaker();
 
         if (savedMic &&
             microphones.some(d => d.deviceId === savedMic)
@@ -153,8 +154,13 @@ export class SvgUI {
             speakers.some(d => d.deviceId === savedSpeaker)
         ) {
             speakerSelect.value = savedSpeaker;
+            await this.client.voice.setSpeaker(savedSpeaker);
+        } else if (speakerSelect.value) {
+            await this.client.voice.setSpeaker(speakerSelect.value);
+        }
 
-            await this.client.setOutputDevice(savedSpeaker);
+        if (micSelect.value) {
+            await this.client.voice.setMic(micSelect.value);
         }
 
         this.#renderDeviceLists();
@@ -263,7 +269,7 @@ export class SvgUI {
                 && !this.client.isWaitingForMinecraft()) {
             return;
         }
-        // disconnect() stops the mic and emits CLIENT_DISCONNECT for UI cleanup.
+        // disconnect() stops the mic; UI cleanup listens to CLIENT_DISCONNECTED.
         this.client.disconnect();
     }
 
@@ -350,7 +356,17 @@ export class SvgUI {
             joinOpenSpeaker: this.screens.joinOpenSpeaker
         });
 
-        this.client.setMicIndicator(micIndicator);
+        this._micIndicator = micIndicator;
+        this.client.registerEvent(SvgEvent.AUDIO_STATE_CHANGED, (on) => {
+            this._audioOn = !!on;
+            this.#syncMicIndicator();
+            this.#syncMuteButton(muteBtn);
+            this.pttController?.setMuted(!on && !this._pttChrome);
+        }, true);
+        this.client.registerEvent(SvgEvent.TRANSMIT_MODE_CHANGED, (mode) => {
+            this._pttChrome = mode === this.client.voice.PTT;
+            this.#syncMicIndicator();
+        }, true);
         this.#initMicSettingsControls({
             vadEnergyBar,
             vadMarker,
@@ -384,6 +400,7 @@ export class SvgUI {
             createTypeSelect: this.screens.createGroupType,
             createTypeHintEl: this.screens.createGroupTypeHint,
             createSubmitBtn: this.screens.createGroupSubmit,
+            client: this.client,
             joinGroup: (name, password) => this.client.joinGroup(name, password),
             leaveGroup: () => this.client.leaveGroup(),
             createGroup: (name, password, type) => this.client.createGroup(name, password, type),
@@ -409,10 +426,10 @@ export class SvgUI {
 
         try {
             await this.populateAudioDevices();
-            Logger.log("Audio devices loaded successfully.");
+            appendUiChat("Audio devices loaded successfully.");
         } catch (error) {
             console.error(error);
-            Logger.log("Failed to load audio devices.");
+            appendUiChat("Failed to load audio devices.");
         }
 
         if (navigator.mediaDevices &&
@@ -426,15 +443,11 @@ export class SvgUI {
                     try {
                         await this.populateAudioDevices();
 
-                        Logger.log(
-                            "Audio device list refreshed."
-                        );
+                        appendUiChat("Audio device list refreshed.");
                     } catch (error) {
                         console.error(error);
 
-                        Logger.log(
-                            "Failed to refresh audio devices."
-                        );
+                        appendUiChat("Failed to refresh audio devices.");
                     }
                 }
             );
@@ -462,51 +475,32 @@ export class SvgUI {
 
         this.pttController.init();
 
-        this.client.registerEvent(SvgEvent.CLIENT_DISCONNECT, () => {
-            this.#onClientDisconnectUi();
+        this.client.registerEvent(SvgEvent.CLIENT_CONNECTING, (status) => {
+            if (!status?.waitingForMinecraft) {
+                return;
+            }
+            document.body.classList.add("pending-minecraft-join");
+            document.body.classList.remove("connected");
+            SvgLang.setElement(statusEl, "joinWaitMinecraft");
+            statusEl.classList.remove("connected");
+            statusEl.classList.add("disconnected");
+            SvgLang.setElement(joinButton, "joinBtnCancelWaitLabel");
         }, true);
 
-        this.client.registerEvent(SvgEvent.STATUS_CHANGE, async (status) => {
-            if (status.waitingForMinecraft) {
-                document.body.classList.add("pending-minecraft-join");
-                document.body.classList.remove("connected");
-                SvgLang.setElement(statusEl, "joinWaitMinecraft");
-                statusEl.classList.remove("connected");
-                statusEl.classList.add("disconnected");
-                SvgLang.setElement(joinButton, "joinBtnCancelWaitLabel");
-                return;
-            }
+        this.client.registerEvent(SvgEvent.CLIENT_CONNECTED, (status) => {
+            document.body.classList.remove("pending-minecraft-join");
+            this.screenRouter?.reset();
 
-            if (status.connected) {
-                document.body.classList.remove("pending-minecraft-join");
-                this.screenRouter?.reset();
+            statusEl.classList.remove("disconnected");
+            statusEl.classList.add("connected");
+            showPlayerIdentity(
+                status.username || usernameInput.value || "",
+                status.uuid
+            );
+            SvgLang.setElement(joinButton, "joinBtnConnectedLabel");
+        }, true);
 
-                statusEl.classList.remove("disconnected");
-                statusEl.classList.add("connected");
-                showPlayerIdentity(
-                    status.username || usernameInput.value || "",
-                    status.uuid
-                );
-                SvgLang.setElement(joinButton, "joinBtnConnectedLabel");
-
-                if (this.client.canCaptureMic()) {
-                    try {
-                        await this.client.startMic(micSelect.value);
-                    } catch (error) {
-                        console.error(error);
-                        Logger.log(
-                            "Failed to start microphone. Receive/chat still available."
-                        );
-                    }
-                } else {
-                    Logger.log(
-                        "[Audio] Mic capture unsupported in this browser/context. Joined in compatibility mode."
-                    );
-                }
-                return;
-            }
-
-            // Disconnected path without CLIENT_DISCONNECT (e.g. remote close).
+        this.client.registerEvent(SvgEvent.CLIENT_DISCONNECTED, () => {
             this.#onClientDisconnectUi();
         }, true);
 
@@ -529,19 +523,7 @@ export class SvgUI {
 
         muteBtn.addEventListener("click",
             () => {
-                const unmuted = this.client.voice.toggleMute();
-                const muted = !unmuted;
-
-                this.pttController.setMuted(muted);
-
-                muteBtn.classList.toggle("muted", muted);
-                muteBtn.classList.toggle("unmuted", !muted);
-                muteBtn.setAttribute(
-                    "aria-label",
-                    muted
-                        ? (SvgLang.string("muteBtnUnmuteLabel") || "Unmute")
-                        : (SvgLang.string("muteBtnMuteLabel") || "Mute")
-                );
+                this.client.voice.toggleAudio();
             }
         );
 
@@ -564,38 +546,19 @@ export class SvgUI {
 
         speakerSelect.addEventListener("change",
             async () => {
-
-                localStorage.setItem(
-                    "preferredSpeaker",
-                    speakerSelect.value
-                );
-
-                await this.client.setOutputDevice(
-                    speakerSelect.value
-                );
+                const result = await this.client.voice.setSpeaker(speakerSelect.value);
+                if (!result?.ok) {
+                    appendUiChat("Failed to set speaker.");
+                }
                 this.#renderDeviceLists();
             }
         );
 
         micSelect.addEventListener("change",
             async () => {
-
-                localStorage.setItem("preferredMic", micSelect.value);
-
-                if (this.client.isJoined() || this.client.isConnected()) {
-                    if (!this.client.canCaptureMic()) {
-                        Logger.debug(
-                            "[Audio] Mic capture unavailable, cannot switch microphone."
-                        );
-                        return;
-                    }
-
-                    try {
-                        await this.client.switchMic(micSelect.value);
-                    } catch (error) {
-                        console.error("Failed to switch microphone", error);
-                        Logger.log("Failed to switch microphone. The previous microphone remains active.");
-                    }
+                const result = await this.client.voice.setMic(micSelect.value);
+                if (!result?.ok && result?.reason !== "saved") {
+                    appendUiChat("Failed to switch microphone. The previous microphone remains active.");
                 }
                 this.#renderDeviceLists();
             }
@@ -604,14 +567,41 @@ export class SvgUI {
         // Pop-out: library owns ticket handoff.
         setPopoutHandoffProvider(() => this.client.preparePopoutHandoff());
 
-        // Pop-out child: connect() consumes handoff from the URL hash.
-        if (typeof window !== "undefined"
-                && window.location.hash
-                && window.location.hash.includes("handoff")
-                && !this.client.isJoined()) {
+        // Pop-out child: lib reports a pending handoff; connect() consumes the ticket.
+        if (this.client.hasPendingHandoff() && !this.client.isJoined()) {
             passwordInput.value = "";
             formEl.dispatchEvent(new Event("submit", {bubbles: true, cancelable: true}));
         }
+    }
+
+    /**
+     * @param {HTMLButtonElement} muteBtn
+     */
+    #syncMuteButton(muteBtn) {
+        if (!muteBtn) {
+            return;
+        }
+        const muted = !this._audioOn && !this._pttChrome;
+        muteBtn.classList.toggle("muted", muted);
+        muteBtn.classList.toggle("unmuted", !muted);
+        muteBtn.setAttribute(
+            "aria-label",
+            muted
+                ? (SvgLang.string("muteBtnUnmuteLabel") || "Unmute")
+                : (SvgLang.string("muteBtnMuteLabel") || "Mute")
+        );
+    }
+
+    #syncMicIndicator() {
+        if (!this._micIndicator) {
+            return;
+        }
+        if (this._pttChrome) {
+            this._micIndicator.classList.toggle("active", this._audioOn);
+            return;
+        }
+        const over = this._smoothedVadEnergy >= this._lastVadStart;
+        this._micIndicator.classList.toggle("active", this._audioOn && over);
     }
 
     /**
@@ -750,5 +740,6 @@ export class SvgUI {
         bar.style.width = `${pct}%`;
         const over = this._smoothedVadEnergy >= this._lastVadStart;
         bar.style.background = over ? "#55c233" : "#8a8a8a";
+        this.#syncMicIndicator();
     }
 }

@@ -17,8 +17,6 @@
 //
 // Thank You!
 
-import {Logger} from "../svg-api.js";
-
 export class SvgLang {
     static #htmlTranslation = {
         "en": {
@@ -705,39 +703,31 @@ export class SvgLang {
     static #jsElementMap = new Map();
 
     /**
-     * Apply branding fields from {@link SvgClient#config} (library owns the fetch).
+     * Copy branding fields from {@link SvgClient#config}.
+     * The library already sanitized values; this only applies them.
      * @param {object} [config]
      */
     static applyFromConfig(config) {
         if (!config || typeof config !== "object") {
             return;
         }
-        if (typeof config.defaultLanguage === "string" && config.defaultLanguage.trim()) {
-            SvgLang.serverDefaultLanguage = config.defaultLanguage.trim().toLowerCase().slice(0, 2);
+        SvgLang.serverDefaultLanguage = config.defaultLanguage ?? null;
+        if (config.serverName) {
+            SvgLang.webBranding.serverName = config.serverName;
         }
-        if (typeof config.serverName === "string" && config.serverName.trim()) {
-            SvgLang.webBranding.serverName = config.serverName.trim();
+        SvgLang.webBranding.tagline = config.tagline ?? "";
+        if (config.joinTimeoutSeconds != null) {
+            SvgLang.webBranding.joinTimeoutSeconds = config.joinTimeoutSeconds;
         }
-        if (typeof config.tagline === "string") {
-            SvgLang.webBranding.tagline = config.tagline.trim();
+        if (config.defaultTheme) {
+            SvgLang.webBranding.defaultTheme = config.defaultTheme;
         }
-        if (Number.isFinite(config.joinTimeoutSeconds)) {
-            SvgLang.webBranding.joinTimeoutSeconds = Math.max(
-                1,
-                Math.floor(Number(config.joinTimeoutSeconds))
-            );
-        }
-        if (typeof config.defaultTheme === "string") {
-            const theme = config.defaultTheme.trim().toLowerCase();
-            SvgLang.webBranding.defaultTheme =
-                theme === "light" || theme === "dark" ? theme : "light";
-        }
-        if (typeof config.floodgateUsernamePrefix === "string") {
+        if (config.floodgateUsernamePrefix != null) {
             SvgLang.webBranding.floodgateUsernamePrefix = config.floodgateUsernamePrefix;
         }
-        SvgLang.webBranding.authType = ["token", "both"].includes(config.authType)
-            ? config.authType
-            : "password";
+        if (config.authType) {
+            SvgLang.webBranding.authType = config.authType;
+        }
     }
 
     /**
@@ -817,7 +807,7 @@ export class SvgLang {
      */
     static changeLanguage(langCode, persist = true) {
         if (!SvgLang.availableLanguages.includes(langCode)) {
-            Logger.log(`Translation for country code ${langCode} unavailable... defaulting to English.`)
+            console.warn(`Translation for country code ${langCode} unavailable... defaulting to English.`)
             langCode = "en";
         }
         SvgLang.#currentLanguage = langCode;

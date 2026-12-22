@@ -1,9 +1,5 @@
 import {hidePlayerIdentity, initPlayerIdentity} from "./player-identity.js";
-import {
-    DisconnectPolicy,
-    Event,
-    savedLogin
-} from "./svg-api.js";
+import {Event} from "./svg-api.js";
 import {initTheme} from "./theme.js";
 import {SvgBuilder} from "./utils/builder.js";
 import {SvgLang} from "./utils/lang.js";
@@ -37,7 +33,7 @@ if (client.config.authType !== "password") {
         usernameField?.removeAttribute("required");
         usernameField?.closest(".joinField")?.setAttribute("hidden", "");
     }
-    const saved = savedLogin();
+    const saved = client.getSavedLogin();
     if (saved?.username && usernameField) {
         usernameField.value = saved.username;
     }
@@ -45,7 +41,7 @@ if (client.config.authType !== "password") {
 SvgLang.detectLanguage();
 SvgLang.applyBranding();
 initTheme(SvgLang.webBranding);
-initPlayerIdentity();
+initPlayerIdentity(client);
 
 const ALERT_AUTO_DISMISS_MS = 60_000;
 const alertOverlay = document.getElementById("alertOverlay");
@@ -125,42 +121,36 @@ client.registerEvent(Event.CLIENT_CONNECTED, () => {
     stopPendingJoinCountdown();
 }, true);
 
-client.registerEvent(Event.CLIENT_DISCONNECTED, () => {
+const DISCONNECT_ALERTS = {
+    outdated: () => SvgLang.string("alertOutdatedClient"),
+    fatal: () => SvgLang.string("alertFatalDisconnect"),
+    server_shutdown: (detail) => `${SvgLang.string("alertServerShutdownPrefix")} ${detail || ""}`.trim(),
+    timeout: () => SvgLang.string("alertJoinWaitExpired"),
+    no_reconnect: () => SvgLang.string("alertNotReconnecting")
+};
+
+client.registerEvent(Event.CLIENT_CONNECTED, () => {
     stopPendingJoinCountdown();
+    document.body.classList.add("connected");
+    // Disable join credentials so browsers stop treating chat as a password/username field.
+    const username = document.getElementById("username");
+    const password = document.getElementById("password");
+    if (username) {
+        username.disabled = true;
+        username.autocomplete = "off";
+    }
+    if (password) {
+        password.disabled = true;
+        password.autocomplete = "off";
+    }
+    const chatInput = document.getElementById("chatInput");
+    if (chatInput && chatInput.value === (username?.value || "")) {
+        chatInput.value = "";
+    }
 }, true);
 
-client.registerEvent(Event.CLIENT_DISCONNECT, () => {
+client.registerEvent(Event.CLIENT_DISCONNECTED, (status) => {
     stopPendingJoinCountdown();
-    document.body.classList.remove("connected");
-    hidePlayerIdentity();
-}, true);
-
-// Detect connection state to show appropriate section.
-client.registerEvent(Event.STATUS_CHANGE, (status) => {
-    if (status.waitingForMinecraft) {
-        return;
-    }
-
-    if (status.connected) {
-        document.body.classList.add("connected");
-        // Disable join credentials so browsers stop treating chat as a password/username field.
-        const username = document.getElementById("username");
-        const password = document.getElementById("password");
-        if (username) {
-            username.disabled = true;
-            username.autocomplete = "off";
-        }
-        if (password) {
-            password.disabled = true;
-            password.autocomplete = "off";
-        }
-        const chatInput = document.getElementById("chatInput");
-        if (chatInput && chatInput.value === (username?.value || "")) {
-            chatInput.value = "";
-        }
-        return;
-    }
-
     document.body.classList.remove("connected");
     hidePlayerIdentity();
     const username = document.getElementById("username");
@@ -174,29 +164,9 @@ client.registerEvent(Event.STATUS_CHANGE, (status) => {
         password.autocomplete = "current-password";
     }
 
-    if (status.code === DisconnectPolicy.OUTDATED || status.reason === "update_required") {
-        showAlertOverlay(SvgLang.string("alertOutdatedClient"));
-        return;
-    }
-
-    if (DisconnectPolicy.FATAL.has(status.code) || status.reason === "fatal") {
-        showAlertOverlay(SvgLang.string("alertFatalDisconnect"));
-        return;
-    }
-
-    if (status.code === DisconnectPolicy.SERVER_SHUTDOWN) {
-        showAlertOverlay(`${SvgLang.string("alertServerShutdownPrefix")} ${status.reason}`);
-        return;
-    }
-
-    if (status.code === DisconnectPolicy.TIMEOUT
-        || status.reason === "join_wait_expired") {
-        showAlertOverlay(SvgLang.string("alertJoinWaitExpired"));
-        return;
-    }
-
-    if (DisconnectPolicy.NO_RECONNECT.has(status.code)) {
-        showAlertOverlay(SvgLang.string("alertNotReconnecting"));
+    const buildAlert = DISCONNECT_ALERTS[status?.disconnectType];
+    if (buildAlert) {
+        showAlertOverlay(buildAlert(status?.disconnectDetail));
     }
 }, true);
 

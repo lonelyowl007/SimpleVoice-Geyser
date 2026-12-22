@@ -29,6 +29,7 @@ function walkFiles(dir, pred) {
 
 const defJs = walkFiles(defRoot, (n) => n.endsWith(".js") || n.endsWith(".mjs") || n.endsWith(".html"));
 const libLeak = /from\s+["'][^"']*lib\/js[^"']*["']|import\s*\(\s*["'][^"']*lib\/js/;
+const bannedUi = /\b(STATUS_CHANGE|CLIENT_DISCONNECT|DisconnectPolicy|toggleMute|pttOn|pttOff|setMicIndicator|preferredMic)\b/;
 for (const file of defJs) {
     const text = readFileSync(file, "utf8");
     assert.equal(
@@ -36,6 +37,13 @@ for (const file of defJs) {
         false,
         `def must not deep-import lib: ${relative(root, file)}`
     );
+    if (file.endsWith(".js") || file.endsWith(".mjs")) {
+        assert.equal(
+            bannedUi.test(text),
+            false,
+            `def must not use removed split APIs: ${relative(root, file)}`
+        );
+    }
 }
 
 const libJs = walkFiles(libJsRoot, (n) => n.endsWith(".js") || n.endsWith(".mjs"));

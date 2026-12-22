@@ -17,7 +17,7 @@ The default UI shipped with the plugin lives in [`../def`](../def) and loads `sv
   await client.load();
   await client.start();
   await client.connect({ username, password }, location);
-  // Transmit: client.voice.setTransmitMode(client.voice.PTT|VAD), pttOn/pttOff, setGain, …
+  // Transmit: client.voice.setTransmitMode(client.voice.PTT|VAD), audioOn/audioOff/toggleAudio, setGain, …
 </script>
 ```
 
