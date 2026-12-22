@@ -474,20 +474,38 @@ export class SvgClient {
 SvgClient.prototype.Event = Event;
 
 if (typeof globalThis !== "undefined") {
-    globalThis.SvgClient = SvgClient;
+    const replay = globalThis.__SVG_JS_EXECUTED__ === true;
+    globalThis.__SVG_JS_EXECUTED__ = true;
+    if (!replay) {
+        globalThis.SvgClient = SvgClient;
+    }
 
-    // Sourcemaps ship as svg.js.map but are not linked (external) so browsers do not
-    // download them unless debug is on — then we log the map URL for DevTools.
-    try {
-        const debugOn = globalThis.debug === true
-            || (typeof localStorage !== "undefined" && localStorage.getItem("debug") === "true");
-        if (debugOn && typeof document !== "undefined") {
-            const base = document.currentScript?.src || globalThis.location?.href;
-            if (base) {
-                console.info("[SVG] debug: source map at", new URL("svg.js.map", base).href);
+    // Custom UIs that load svg.js directly (no default-page boot) still get svgMap().
+    if (!replay && typeof globalThis.svgMap !== "function") {
+        globalThis.svgMap = function svgMap() {
+            try {
+                localStorage.setItem("debug", "true");
+            } catch {
+                // ignore
             }
-        }
-    } catch {
-        // ignore
+            const base = (typeof document !== "undefined" && document.currentScript?.src)
+                || globalThis.location?.href;
+            if (!base || typeof fetch !== "function") {
+                return Promise.resolve(false);
+            }
+            const mapUrl = new URL("svg.js.map", base).href;
+            const jsUrl = new URL("svg.js", base).href;
+            return fetch(mapUrl, {cache: "no-store"}).then((res) => {
+                if (!res.ok) {
+                    throw new Error("svg.js.map HTTP " + res.status);
+                }
+                return res.text();
+            }).then(() => {
+                if (typeof location !== "undefined" && typeof location.reload === "function") {
+                    location.reload();
+                }
+                return true;
+            });
+        };
     }
 }
